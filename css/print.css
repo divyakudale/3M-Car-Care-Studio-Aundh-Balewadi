@@ -67,9 +67,32 @@ body {
 
 .totals-box,
 .status-tag,
-.void-watermark {
+.void-watermark,
+.inv-logo-img,
+.inv-table thead th,
+.inv-table tbody tr.inv-total-row td,
+.inv-table tbody tr.inv-total-gray td,
+.inv-summary td {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
+}
+
+.inv-sheet {
+  padding: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.inv-table-wrap {
+  overflow: visible !important;
+}
+
+.inv-signatures,
+.inv-summary,
+.inv-meta-grid,
+.inv-letterhead {
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .totals-box {

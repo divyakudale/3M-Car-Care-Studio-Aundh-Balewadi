@@ -6,6 +6,7 @@ import {
   buildWhatsAppUrl,
   calculateInvoiceTotals,
   calculateLineItemTotals,
+  computeGstBreakup,
   getFinancialYearCode,
   getPaymentStatus,
   parseRupeesToPaise,
@@ -761,8 +762,14 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
     ...activeServices.map((s) => el('option', { value: String(s.id), text: `${s.name} — ${s.category || 'Other'}` })),
   ]);
   const lineNameIn = el('input', { type: 'text', className: 'form-input', placeholder: 'Service / treatment / product name' });
+  const lineHsnIn = el('input', {
+    type: 'text',
+    className: 'form-input mono',
+    value: settings?.defaultHsnSac || '998729',
+    placeholder: '998729',
+  });
   const lineQtyLabel = el('label', { className: 'form-label', text: 'Qty *' });
-  const lineQtyIn = el('input', { type: 'number', className: 'form-input mono', min: '0.01', step: '0.01', value: '1', placeholder: 'Qty' });
+  const lineQtyIn = el('input', { type: 'number', className: 'form-input mono', min: '0.0001', step: '0.01', value: '1', placeholder: 'Qty' });
   const lineRateIn = el('input', { type: 'number', className: 'form-input mono', min: '0', step: '0.01', placeholder: 'Rate (₹)' });
 
   const lineDiscTypeSel = el('select', { className: 'form-select' }, [
@@ -1063,6 +1070,7 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
       items.push({
         serviceId: svcPicker.value ? Number(svcPicker.value) : null,
         serviceNameSnapshot: name,
+        hsnSac: lineHsnIn.value.trim() || settings?.defaultHsnSac || '998729',
         pricingTypeSnapshot: mode,
         qty,
         sqft,
@@ -1076,6 +1084,7 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
       svcPicker.value = '';
       activeLineMode = 'FIXED';
       lineNameIn.value = '';
+      lineHsnIn.value = settings?.defaultHsnSac || '998729';
       lineRateIn.value = '';
       lineQtyIn.value = '1';
       lineDiscTypeSel.value = 'NONE';
@@ -1126,12 +1135,15 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
     const customerSnapshot = {
       name: customer?.name || '',
       phone: customer?.phone || '',
+      email: customer?.email || '',
       address: customer?.address || '',
       gstNo: customer?.gstNo || '',
     };
     const vehicleSnapshot = vehicle
       ? { regNo: vehicle.regNo || '', make: vehicle.make || '', model: vehicle.model || '', segment: vehicle.segment || '' }
       : null;
+    const jobNoSnapshot = existingInv?.jobNoSnapshot || sourceJob?.jobNo || '';
+    const odometerSnapshot = existingInv?.odometerSnapshot || sourceJob?.odometer || '';
 
     await withSubmitLock(saveInvBtn, async () => {
       try {
@@ -1148,6 +1160,8 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
               invoiceDate: invDateIn.value,
               customerSnapshot,
               vehicleSnapshot,
+              jobNoSnapshot,
+              odometerSnapshot,
               itemsSnapshot: items,
               grossSubtotal,
               lineDiscountTotal,
@@ -1178,6 +1192,8 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
             const payload = {
               invoiceNo,
               jobId: sourceJob?.id || null,
+              jobNoSnapshot,
+              odometerSnapshot,
               customerId: cId,
               vehicleId: vehicle?.id || null,
               invoiceDate: invDateIn.value,
@@ -1292,6 +1308,7 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
       el('div', { className: 'form-grid', style: 'margin-bottom: 14px;' }, [
         el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Catalog Item' }), svcPicker]),
         el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Description *' }), lineNameIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'HSN/SAC' }), lineHsnIn]),
         el('div', { className: 'form-field' }, [lineQtyLabel, lineQtyIn]),
         el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Rate (₹) *' }), lineRateIn]),
         el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Discount Type' }), lineDiscTypeSel]),
@@ -1317,13 +1334,13 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
 
 export async function renderInvoiceDetail(container, invoiceId, query = {}) {
   clearNode(container);
-  const [inv, payments, settings] = await Promise.all([
+  const [invRaw, payments, settings] = await Promise.all([
     db.get('invoices', invoiceId),
     db.queryByIndex('payments', 'invoiceId', invoiceId),
     db.get('settings', 1),
   ]);
 
-  if (!inv) {
+  if (!invRaw) {
     container.appendChild(
       renderEmptyState({
         title: 'Invoice not found',
@@ -1335,6 +1352,28 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       })
     );
     return;
+  }
+
+  // Enrich legacy invoices with linked job number/odometer & customer email if missing
+  let inv = invRaw;
+  if (inv.jobId && (!inv.jobNoSnapshot || !inv.odometerSnapshot)) {
+    const linkedJob = await db.get('jobs', inv.jobId);
+    if (linkedJob) {
+      inv = {
+        ...inv,
+        jobNoSnapshot: inv.jobNoSnapshot || linkedJob.jobNo || '',
+        odometerSnapshot: inv.odometerSnapshot || linkedJob.odometer || '',
+      };
+    }
+  }
+  if (inv.customerId && !inv.customerSnapshot?.email) {
+    const cust = await db.get('customers', inv.customerId);
+    if (cust?.email) {
+      inv = {
+        ...inv,
+        customerSnapshot: { ...(inv.customerSnapshot || {}), email: cust.email },
+      };
+    }
   }
 
   function openPaymentModal(type = 'PAYMENT') {
@@ -1528,184 +1567,269 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     ])
   );
 
-  // Printable A4 Invoice
-  const sheet = el('div', { className: `print-sheet surface-card ${inv.paymentStatus === 'VOID' ? 'is-void' : ''}` }, [
+  // Printable A4 Tax Invoice (matches K.K.PUBLICITY / 3M Car Care Studio official PDF format)
+  const fmtPlain = (paise) => (Math.round(Number(paise || 0)) / 100).toFixed(2);
+  const defaultHsn = settings?.defaultHsnSac || '998729';
+  const taxRateNum = inv.taxMode === 'NONE' ? 0 : Number(inv.taxRate || 0);
+  const items = inv.itemsSnapshot || [];
+  const invDisc = inv.discountAmount || 0;
+  const afterDisc = Math.max(0, (inv.subtotal ?? 0) - invDisc);
+  const computedTaxable =
+    inv.taxableValue ??
+    (inv.taxMode === 'INCLUSIVE'
+      ? Math.round(afterDisc / (1 + taxRateNum / 100))
+      : afterDisc);
+  const gst = computeGstBreakup({
+    taxAmount: inv.taxAmount || 0,
+    taxRate: taxRateNum,
+    taxMode: inv.taxMode,
+    studioStateCode: settings?.stateCode || '27',
+    customerGstNo: inv.customerSnapshot?.gstNo || '',
+  });
+  const legalName = settings?.legalName || 'K.K.PUBLICITY';
+  const studioAddr =
+    settings?.address ||
+    '3M Car care Studio Aundh-Balewadi, Sr.No 157/158 Kalamkar Corner, near Jupiter Hospital, Opposite Rutupurna Society, Baner, Pune 411045, PUNE - 411045';
+
+  const sheet = el('div', { className: `print-sheet inv-sheet surface-card ${inv.paymentStatus === 'VOID' ? 'is-void' : ''}` }, [
     inv.paymentStatus === 'VOID' ? el('div', { className: 'void-watermark', text: 'VOID' }) : null,
-    el('div', { className: 'print-header' }, [
+
+    // 1. Centered Letterhead with exact extracted 3M CAR CARE STUDIO+ logo
+    el('div', { className: 'inv-letterhead' }, [
+      el('img', {
+        src: './assets/3m_studio_logo.png',
+        alt: '3M Car Care Studio',
+        className: 'inv-logo-img',
+      }),
+      el('div', { className: 'inv-firm-name', text: legalName }),
+      el('div', { className: 'inv-studio-addr', text: studioAddr }),
+      settings?.phone
+        ? el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'Phone :' }), document.createTextNode(` ${settings.phone}`)])
+        : null,
+      el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'StateCode :' }), document.createTextNode(` ${settings?.stateCode || '27'}`)]),
+      el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'PAN :' }), document.createTextNode(settings?.panNo ? ` ${settings.panNo}` : '')]),
+      el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'GSTN :' }), document.createTextNode(settings?.gstNo ? ` ${settings.gstNo}` : '')]),
+      el('div', { className: 'inv-doc-title', text: 'TAX INVOICE' }),
+      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Tax Invoice No :' }), document.createTextNode(String(inv.invoiceNo || ''))]),
+      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Job No : ' }), document.createTextNode(String(inv.jobNoSnapshot || '-'))]),
+    ]),
+
+    // 2. Two-column Customer & Vehicle metadata (matching exact bold/normal weights)
+    el('div', { className: 'inv-meta-grid' }, [
       el('div', {}, [
-        el('div', { className: 'print-brand', text: settings?.businessName || '3M CAR CARE STUDIO AUNDH-BALEWADI' }),
-        el('div', { className: 'muted-meta', text: settings?.address || '' }),
-        el('div', { className: 'muted-meta mono', text: `${settings?.phone || ''}${settings?.gstNo ? ` · GSTIN: ${settings.gstNo}` : ''}` }),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Date:' }), document.createTextNode(inv.invoiceDate ? `${formatDateIST(inv.invoiceDate)}.` : '')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Name:' }), el('strong', { text: inv.customerSnapshot?.name || '' })]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Phone-no:' }), document.createTextNode(inv.customerSnapshot?.phone || '')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Email:' }), document.createTextNode(inv.customerSnapshot?.email || '')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Address:' }), document.createTextNode(inv.customerSnapshot?.address || ',,')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'GST:' }), document.createTextNode(inv.customerSnapshot?.gstNo || '')]),
       ]),
-      el('div', { style: 'text-align: right;' }, [
-        el('div', { className: 'print-doc-title', text: 'TAX INVOICE' }),
-        el('div', { className: 'mono', style: 'font-weight: 700; font-size: 16px;', text: inv.invoiceNo }),
-        el('div', { className: 'muted-meta', text: formatDateIST(inv.invoiceDate) }),
+      el('div', { className: 'inv-meta-grid is-right', style: 'display: block; margin: 0;' }, [
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Make:' }), document.createTextNode(inv.vehicleSnapshot?.make || '')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Model:' }), document.createTextNode(inv.vehicleSnapshot?.model || '')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Reg-no:' }), document.createTextNode(inv.vehicleSnapshot?.regNo || '')]),
+        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Odometer:' }), document.createTextNode(inv.odometerSnapshot ? ` ${inv.odometerSnapshot}` : ' -')]),
       ]),
     ]),
-    el('div', { className: 'info-grid', style: 'margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-hairline);' }, [
-      el('div', {}, [
-        el('div', { className: 'info-item-label', text: 'Billed To' }),
-        el('div', { className: 'info-item-value', style: 'font-weight: 700;', text: inv.customerSnapshot?.name || '—' }),
-        el('div', { className: 'muted-meta mono', text: formatPhoneDisplay(inv.customerSnapshot?.phone) }),
-        inv.customerSnapshot?.address ? el('div', { className: 'muted-meta', text: inv.customerSnapshot.address }) : null,
-        inv.customerSnapshot?.gstNo ? el('div', { className: 'muted-meta mono', text: `GSTIN: ${inv.customerSnapshot.gstNo}` }) : null,
-      ]),
-      el('div', {}, [
-        el('div', { className: 'info-item-label', text: 'Vehicle Details' }),
-        el('div', {
-          className: 'info-item-value',
-          text: inv.vehicleSnapshot ? `${inv.vehicleSnapshot.make || ''} ${inv.vehicleSnapshot.model || ''}`.trim() || '—' : '—',
-        }),
-        inv.vehicleSnapshot?.regNo ? el('div', { className: 'muted-meta mono', text: inv.vehicleSnapshot.regNo }) : null,
-      ]),
-      el('div', {}, [
-        el('div', { className: 'info-item-label', text: 'Payment Status' }),
-        el('span', { className: `status-tag ${paymentBadgeClass(inv.paymentStatus)}`, text: inv.paymentStatus }),
-      ]),
-    ]),
-    el('div', { className: 'table-wrap', style: 'margin-top: 20px;' }, [
-      el('table', { className: 'data-table' }, [
+
+    // 3. SERVICE / TREATMENT Table (exact PDF column widths)
+    el('div', { className: 'inv-section-heading', text: 'SERVICE / TREATMENT' }),
+    el('div', { className: 'inv-table-wrap' }, [
+      el('table', { className: 'inv-table' }, [
+        el('colgroup', {}, [
+          el('col', { style: 'width: 25.01%;' }),
+          el('col', { style: 'width: 12.86%;' }),
+          el('col', { style: 'width: 12.03%;' }),
+          el('col', { style: 'width: 12.00%;' }),
+          el('col', { style: 'width: 11.99%;' }),
+          el('col', { style: 'width: 13.95%;' }),
+          el('col', { style: 'width: 12.16%;' }),
+        ]),
         el('thead', {}, [
           el('tr', {}, [
-            el('th', { text: '#' }),
-            el('th', { text: 'Service / Treatment / Product' }),
-            el('th', { className: 'text-right', text: 'Qty / Sq. Ft.' }),
-            el('th', { className: 'text-right', text: 'Rate' }),
-            el('th', { className: 'text-right', text: 'Disc' }),
-            el('th', { className: 'text-right', text: 'Amount' }),
+            el('th', { className: 'text-center', text: 'Item' }),
+            el('th', { className: 'text-center', text: 'HSN/SAC' }),
+            el('th', { className: 'text-center', text: 'Qty' }),
+            el('th', { className: 'text-center', text: 'Price' }),
+            el('th', { className: 'text-center', text: 'Tax %' }),
+            el('th', { className: 'text-center', text: 'Discount' }),
+            el('th', { className: 'text-center', text: 'Final Price' }),
+          ]),
+        ]),
+        el('tbody', {}, [
+          ...items.map((it) => {
+            const isDec = it.pricingTypeSnapshot === 'PER_SQFT';
+            const qtyDisplay = isDec ? Number(it.sqft || 0).toFixed(4) : String(it.qty || 1);
+            const discDisplay = it.discountAmount
+              ? it.discountType === 'PERCENT'
+                ? Number(it.discountValue || 0).toFixed(2)
+                : `Rs.${fmtPlain(it.discountAmount)}`
+              : '0.00';
+            return el('tr', {}, [
+              el('td', { className: 'text-left', text: it.serviceNameSnapshot }),
+              el('td', { className: 'text-center', text: it.hsnSac || defaultHsn }),
+              el('td', { className: `text-center ${isDec ? 'is-qty-decimal' : ''}`, text: qtyDisplay }),
+              el('td', { className: 'text-center', text: fmtPlain(it.rate) }),
+              el('td', { className: 'text-center', text: `${taxRateNum}%` }),
+              el('td', { className: 'text-center', text: discDisplay }),
+              el('td', { className: 'text-right', text: fmtPlain(it.amount) }),
+            ]);
+          }),
+          el('tr', { className: 'inv-total-row' }, [
+            el('td', { colSpan: '6', className: 'text-left', text: 'Total' }),
+            el('td', { className: 'text-right', text: fmtPlain(inv.subtotal) }),
+          ]),
+        ]),
+      ]),
+    ]),
+
+    // 4. GST Breakup Table (exact PDF column widths)
+    el('div', { className: 'inv-table-wrap' }, [
+      el('table', { className: 'inv-table' }, [
+        el('colgroup', {}, [
+          el('col', { style: 'width: 10.55%;' }),
+          el('col', { style: 'width: 7.88%;' }),
+          el('col', { style: 'width: 10.87%;' }),
+          el('col', { style: 'width: 8.57%;' }),
+          el('col', { style: 'width: 18.04%;' }),
+          el('col', { style: 'width: 11.99%;' }),
+          el('col', { style: 'width: 19.94%;' }),
+          el('col', { style: 'width: 12.16%;' }),
+        ]),
+        el('thead', {}, [
+          el('tr', {}, [
+            el('th', { className: 'text-center', text: 'Amount' }),
+            el('th', { className: 'text-center' }, [document.createTextNode('CGST'), el('br'), document.createTextNode('%')]),
+            el('th', { className: 'text-center' }, [document.createTextNode('CGST'), el('br'), document.createTextNode('Amt')]),
+            el('th', { className: 'text-center' }, [document.createTextNode('SGST'), el('br'), document.createTextNode('%')]),
+            el('th', { className: 'text-center', text: 'SGST Amt' }),
+            el('th', { className: 'text-center', text: 'IGST %' }),
+            el('th', { className: 'text-center', text: 'IGST Amt' }),
+            el('th', { className: 'text-center', text: 'Tax' }),
+          ]),
+        ]),
+        el('tbody', {}, [
+          el('tr', {}, [
+            el('td', { className: 'text-center', text: fmtPlain(computedTaxable) }),
+            el('td', { className: 'text-center', text: `${gst.cgstRate} %` }),
+            el('td', { className: 'text-center', text: fmtPlain(gst.cgstAmount) }),
+            el('td', { className: 'text-center', text: `${gst.sgstRate} %` }),
+            el('td', { className: 'text-center', text: fmtPlain(gst.sgstAmount) }),
+            el('td', { className: 'text-center', text: `${gst.igstRate} %` }),
+            el('td', { className: 'text-center', text: fmtPlain(gst.igstAmount) }),
+            el('td', { className: 'text-right', text: fmtPlain(gst.totalTax) }),
+          ]),
+          el('tr', { className: 'inv-total-gray' }, [
+            el('td', { colSpan: '7', className: 'text-left', text: 'Total' }),
+            el('td', { className: 'text-right', text: fmtPlain(computedTaxable) }),
+          ]),
+        ]),
+      ]),
+    ]),
+
+    // 5. Shaded Summary Rows
+    el('table', { className: 'inv-summary' }, [
+      el('tbody', {}, [
+        invDisc > 0
+          ? el('tr', {}, [
+              el('td', { className: 'text-left', text: 'Invoice Discount' }),
+              el('td', { className: 'text-right', text: `-${fmtPlain(invDisc)}` }),
+            ])
+          : null,
+        el('tr', {}, [
+          el('td', { className: 'text-left', text: 'Net Total' }),
+          el('td', { className: 'text-right', text: fmtPlain(inv.grandTotal) }),
+        ]),
+        el('tr', {}, [
+          el('td', { className: 'text-left', text: 'Total Amount Without Tax' }),
+          el('td', { className: 'text-right', text: fmtPlain(computedTaxable) }),
+        ]),
+        el('tr', {}, [
+          el('td', { className: 'text-left', text: 'Total Tax Amount' }),
+          el('td', { className: 'text-right', text: fmtPlain(inv.taxAmount) }),
+        ]),
+        inv.roundOff
+          ? el('tr', {}, [
+              el('td', { className: 'text-left', text: 'Round-off' }),
+              el('td', { className: 'text-right', text: fmtPlain(inv.roundOff) }),
+            ])
+          : null,
+        el('tr', { className: 'is-payable' }, [
+          el('td', { className: 'text-left is-label', text: 'Total Amount Payable' }),
+          el('td', { className: 'text-right', text: fmtPlain(inv.grandTotal) }),
+        ]),
+        (inv.paidAmount || 0) > 0 && (inv.balance || 0) > 0
+          ? el('tr', { className: 'is-subtle' }, [
+              el('td', { className: 'text-left', text: 'Amount Paid' }),
+              el('td', { className: 'text-right', text: fmtPlain(inv.paidAmount) }),
+            ])
+          : null,
+        (inv.paidAmount || 0) > 0 && (inv.balance || 0) > 0
+          ? el('tr', { className: 'is-subtle' }, [
+              el('td', { className: 'text-left', text: 'Balance Due' }),
+              el('td', { className: 'text-right', text: fmtPlain(inv.balance) }),
+            ])
+          : null,
+      ]),
+    ]),
+
+    // 6. Payments Table (exact PDF column widths)
+    el('div', { className: 'inv-payments-title', text: 'Payments' }),
+    el('div', { className: 'inv-table-wrap' }, [
+      el('table', { className: 'inv-table' }, [
+        el('colgroup', {}, [
+          el('col', { style: 'width: 25.01%;' }),
+          el('col', { style: 'width: 12.86%;' }),
+          el('col', { style: 'width: 18.04%;' }),
+          el('col', { style: 'width: 17.99%;' }),
+          el('col', { style: 'width: 13.95%;' }),
+          el('col', { style: 'width: 12.16%;' }),
+        ]),
+        el('thead', {}, [
+          el('tr', {}, [
+            el('th', { className: 'text-center', text: 'Payment Option' }),
+            el('th', { className: 'text-center', text: 'Number' }),
+            el('th', { className: 'text-center', text: 'Amount' }),
+            el('th', { className: 'text-center', text: 'Paid On' }),
+            el('th', { className: 'text-center', text: 'Date' }),
+            el('th', { className: 'text-center is-name-head', text: 'Name' }),
           ]),
         ]),
         el(
           'tbody',
           {},
-          (inv.itemsSnapshot || []).map((it, idx) =>
-            el('tr', {}, [
-              el('td', { className: 'tabular-nums', text: String(idx + 1) }),
-              el('td', { style: 'font-weight: 500;', text: it.serviceNameSnapshot }),
-              el('td', { className: 'text-right tabular-nums', text: it.pricingTypeSnapshot === 'PER_SQFT' ? `${it.sqft} sq ft` : String(it.qty || 1) }),
-              el('td', { className: 'text-right tabular-nums', text: formatRupees(it.rate) }),
-              el('td', {
-                className: 'text-right tabular-nums muted-meta',
-                text: it.discountAmount
-                  ? it.discountType === 'PERCENT'
-                    ? `${it.discountValue}% (-${formatRupees(it.discountAmount)})`
-                    : `-${formatRupees(it.discountAmount)}`
-                  : '—',
-              }),
-              el('td', { className: 'text-right tabular-nums', style: 'font-weight: 600;', text: formatRupees(it.amount) }),
-            ])
-          )
+          payments.length === 0
+            ? [
+                el('tr', {}, [
+                  el('td', { colSpan: '6', className: 'text-left', style: 'color: #6b7280;', text: 'No payments recorded yet.' }),
+                ]),
+              ]
+            : payments.map((p) => {
+                const nameClean = String(inv.customerSnapshot?.name || '')
+                  .replace(/^(Mr\.|Mrs\.|Ms\.)\s*/i, '')
+                  .replace(/\.$/, '');
+                return el('tr', {}, [
+                  el('td', { className: 'text-left', text: p.type === 'REFUND' ? `${p.mode} (R)` : p.mode }),
+                  el('td', { className: 'text-center', text: p.upiRef || '' }),
+                  el('td', {
+                    className: 'text-center',
+                    style: p.type === 'REFUND' ? 'color: #dc2626;' : '',
+                    text: p.type === 'REFUND' ? `-${fmtPlain(p.amount)}` : fmtPlain(p.amount),
+                  }),
+                  el('td', { className: 'text-center', text: '' }),
+                  el('td', { className: 'text-center', text: formatDateIST(p.paidAt) }),
+                  el('td', { className: 'text-center', text: nameClean }),
+                ]);
+              })
         ),
       ]),
     ]),
-    (() => {
-      const grossSub =
-        inv.grossSubtotal ??
-        (inv.itemsSnapshot || []).reduce((s, it) => s + (it.grossAmount ?? it.amount ?? 0), 0);
-      const lineDisc =
-        inv.lineDiscountTotal ??
-        (inv.itemsSnapshot || []).reduce((s, it) => s + (it.discountAmount || 0), 0);
-      const invDisc = inv.discountAmount || 0;
-      const afterDisc = Math.max(0, (inv.subtotal ?? 0) - invDisc);
-      const hasAnyDisc = lineDisc > 0 || invDisc > 0;
-      const computedTaxable =
-        inv.taxableValue ??
-        (inv.taxMode === 'INCLUSIVE'
-          ? Math.round(afterDisc / (1 + Number(inv.taxRate || 0) / 100))
-          : afterDisc);
-      const footerLine =
-        inv.taxMode === 'EXCLUSIVE'
-          ? `GST @ ${inv.taxRate}% added extra on taxable value.`
-          : inv.taxMode === 'NONE'
-            ? 'No GST applied.'
-            : settings?.footerText || 'The above mentioned price is inclusive of GST';
 
-      return el('div', { style: 'display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; margin-top: 18px;' }, [
-        el('div', { className: 'muted-meta', style: 'max-width: 340px;' }, [
-          settings?.upiId ? el('div', { className: 'mono', text: `UPI ID: ${settings.upiId}` }) : null,
-          el('div', { style: 'margin-top: 8px;', text: footerLine }),
-          el('div', { style: 'margin-top: 4px;', text: 'Thank you for choosing 3M Car Care Studio.' }),
-        ]),
-        el('div', { className: 'totals-box' }, [
-          el('div', { className: 'totals-row' }, [
-            el('span', { text: 'Gross Amount' }),
-            el('span', { className: 'mono tabular-nums', text: formatRupees(lineDisc > 0 ? grossSub : inv.subtotal) }),
-          ]),
-          lineDisc > 0
-            ? el('div', { className: 'totals-row' }, [
-                el('span', { text: 'Line Discount' }),
-                el('span', { className: 'mono tabular-nums', text: `-${formatRupees(lineDisc)}` }),
-              ])
-            : null,
-          invDisc > 0
-            ? el('div', { className: 'totals-row' }, [
-                el('span', { text: 'Invoice Discount' }),
-                el('span', { className: 'mono tabular-nums', text: `-${formatRupees(invDisc)}` }),
-              ])
-            : null,
-          hasAnyDisc
-            ? el('div', { className: 'totals-row' }, [
-                el('span', { text: 'Discounted Amount' }),
-                el('span', { className: 'mono tabular-nums', text: formatRupees(afterDisc) }),
-              ])
-            : null,
-          inv.taxMode !== 'NONE'
-            ? el('div', { className: 'totals-row' }, [
-                el('span', { text: 'Taxable Value' }),
-                el('span', { className: 'mono tabular-nums', text: formatRupees(computedTaxable) }),
-              ])
-            : null,
-          inv.taxMode !== 'NONE'
-            ? el('div', { className: 'totals-row' }, [
-                el('span', { text: `GST @ ${inv.taxRate}% (${inv.taxMode === 'INCLUSIVE' ? 'included' : 'added'})` }),
-                el('span', { className: 'mono tabular-nums', text: formatRupees(inv.taxAmount) }),
-              ])
-            : null,
-          inv.roundOff !== 0
-            ? el('div', { className: 'totals-row' }, [el('span', { text: 'Round-off' }), el('span', { className: 'mono tabular-nums', text: formatRupees(inv.roundOff) })])
-            : null,
-          el('div', { className: 'totals-row is-grand' }, [el('span', { text: 'Grand Total' }), el('span', { className: 'mono tabular-nums', text: formatRupees(inv.grandTotal) })]),
-          el('div', { className: 'totals-row' }, [el('span', { text: 'Paid' }), el('span', { className: 'mono tabular-nums', text: formatRupees(inv.paidAmount) })]),
-          el('div', { className: 'totals-row', style: 'font-weight: 700;' }, [el('span', { text: 'Balance Due' }), el('span', { className: 'mono tabular-nums', text: formatRupees(inv.balance) })]),
-        ]),
-      ]);
-    })(),
-    payments.length > 0
-      ? el('div', { style: 'margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border-hairline);' }, [
-          el('h4', { style: 'margin: 0 0 10px; font-size: 14px;', text: 'Payments Received' }),
-          el('div', { className: 'table-wrap' }, [
-            el('table', { className: 'data-table' }, [
-              el('thead', {}, [
-                el('tr', {}, [
-                  el('th', { text: 'Date' }),
-                  el('th', { text: 'Type' }),
-                  el('th', { text: 'Mode' }),
-                  el('th', { text: 'Reference / Reason' }),
-                  el('th', { className: 'text-right', text: 'Amount' }),
-                ]),
-              ]),
-              el(
-                'tbody',
-                {},
-                payments.map((p) =>
-                  el('tr', {}, [
-                    el('td', { text: formatDateTimeIST(p.paidAt) }),
-                    el('td', { text: p.type }),
-                    el('td', { text: p.mode }),
-                    el('td', { className: 'mono', text: p.upiRef || p.reason || '—' }),
-                    el('td', {
-                      className: 'text-right tabular-nums',
-                      style: p.type === 'REFUND' ? 'color: var(--status-danger);' : '',
-                      text: p.type === 'REFUND' ? `-${formatRupees(p.amount)}` : formatRupees(p.amount),
-                    }),
-                  ])
-                )
-              ),
-            ]),
-          ]),
-        ])
-      : null,
+    // 7. Signature line (exact text from original PDF)
+    el('div', {
+      className: 'inv-signatures',
+      text: 'Authorised Signatory___________________    Customer Signature: ____________________',
+    }),
   ]);
 
   container.appendChild(sheet);

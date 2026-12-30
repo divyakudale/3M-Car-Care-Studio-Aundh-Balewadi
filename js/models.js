@@ -47,13 +47,17 @@ export const PAYMENT_STATUSES = ['UNPAID', 'PARTIAL', 'PAID', 'VOID'];
 
 export { OFFICIAL_SERVICES_CATALOG as SEED_SERVICES, OFFICIAL_PRICE_LIST_VERSION } from './priceListData.js';
 
-// Spec §2.2, §4.8, §8.7: Default settings record.
+// Spec §2.2, §4.8, §8.7 + Uploaded Tax Invoice PDF: Default settings record.
 export const DEFAULT_SETTINGS = {
   id: 1,
-  businessName: '3M CAR CARE STUDIO AUNDH-BALEWADI',
-  address: 'Aundh-Balewadi, Pune, Maharashtra',
-  phone: '+91 90903 81999',
-  gstNo: '',
+  legalName: 'K.K.PUBLICITY',
+  businessName: '3M CAR CARE STUDIO',
+  address: '3M Car care Studio Aundh-Balewadi, Sr.No 157/158 Kalamkar Corner, near Jupiter Hospital, Opposite Rutupurna Society, Baner, Pune 411045, PUNE - 411045',
+  phone: '9090381999, 7066771999',
+  stateCode: '27',
+  panNo: '',
+  gstNo: '27ABBFK2867K1ZZ',
+  defaultHsnSac: '998729',
   upiId: '',
   invoicePrefix: 'INV',
   jobPrefix: 'JOB',
@@ -330,6 +334,63 @@ export function calculateInvoiceTotals({
     preRoundTotal,
     roundOff,
     grandTotal,
+  };
+}
+
+// Compute CGST/SGST vs IGST breakup matching the Tax Invoice PDF.
+// Auto-switches to IGST only when customer GSTIN starts with a different 2-digit state code.
+export function computeGstBreakup({
+  taxAmount = 0,
+  taxRate = 0,
+  taxMode = 'INCLUSIVE',
+  studioStateCode = '27',
+  customerGstNo = '',
+} = {}) {
+  const safeTax = Math.max(0, Math.round(Number(taxAmount || 0)));
+  const safeRate = taxMode === 'NONE' ? 0 : Math.max(0, Number(taxRate || 0));
+  const custGst = String(customerGstNo || '').trim().toUpperCase();
+  const studioState = String(studioStateCode || '27').trim().slice(0, 2);
+  const custState = /^[0-9]{2}/.test(custGst) ? custGst.slice(0, 2) : '';
+  const isInterState = Boolean(custState && studioState && custState !== studioState);
+
+  if (safeRate <= 0 || taxMode === 'NONE') {
+    return {
+      isInterState: false,
+      cgstRate: 0,
+      cgstAmount: 0,
+      sgstRate: 0,
+      sgstAmount: 0,
+      igstRate: 0,
+      igstAmount: 0,
+      totalTax: 0,
+    };
+  }
+
+  if (isInterState) {
+    return {
+      isInterState: true,
+      cgstRate: 0,
+      cgstAmount: 0,
+      sgstRate: 0,
+      sgstAmount: 0,
+      igstRate: safeRate,
+      igstAmount: safeTax,
+      totalTax: safeTax,
+    };
+  }
+
+  const halfRate = Math.round((safeRate / 2) * 100) / 100;
+  const cgstAmount = Math.round(safeTax / 2);
+  const sgstAmount = safeTax - cgstAmount;
+  return {
+    isInterState: false,
+    cgstRate: halfRate,
+    cgstAmount,
+    sgstRate: halfRate,
+    sgstAmount,
+    igstRate: 0,
+    igstAmount: 0,
+    totalTax: safeTax,
   };
 }
 

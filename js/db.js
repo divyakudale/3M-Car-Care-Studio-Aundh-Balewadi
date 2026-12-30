@@ -201,6 +201,29 @@ async function ensureSeedData() {
       createdBy: 'SYSTEM',
     });
     await txDone(tx);
+  } else {
+    // Gently backfill real studio letterhead fields when missing or still using initial placeholders.
+    const patch = {};
+    if (!existingSettings.legalName) patch.legalName = DEFAULT_SETTINGS.legalName;
+    if (!existingSettings.businessName || existingSettings.businessName === '3M CAR CARE STUDIO AUNDH-BALEWADI') {
+      patch.businessName = DEFAULT_SETTINGS.businessName;
+    }
+    if (!existingSettings.address || existingSettings.address === 'Aundh-Balewadi, Pune, Maharashtra') {
+      patch.address = DEFAULT_SETTINGS.address;
+    }
+    if (!existingSettings.phone || existingSettings.phone === '+91 90903 81999') {
+      patch.phone = DEFAULT_SETTINGS.phone;
+    }
+    if (!existingSettings.stateCode) patch.stateCode = DEFAULT_SETTINGS.stateCode;
+    if (existingSettings.panNo === undefined) patch.panNo = DEFAULT_SETTINGS.panNo;
+    if (!existingSettings.gstNo) patch.gstNo = DEFAULT_SETTINGS.gstNo;
+    if (!existingSettings.defaultHsnSac) patch.defaultHsnSac = DEFAULT_SETTINGS.defaultHsnSac;
+
+    if (Object.keys(patch).length > 0) {
+      const tx = dbInstance.transaction(['settings'], 'readwrite');
+      tx.objectStore('settings').put({ ...existingSettings, ...patch, updatedAt: now });
+      await txDone(tx);
+    }
   }
 
   const latestSettings = await get('settings', 1);

@@ -1,15 +1,32 @@
-// Real A4 Tax Invoice PDF generator using jsPDF (bundled locally, works offline & in iframes).
+// 1:1 replica A4 Tax Invoice PDF generator matching the uploaded K.K.PUBLICITY / 3M Car Care Studio invoice PDF.
+// All coordinates, font families (Times-Roman / Times-Bold), font sizes (pt), colors (#333333 / #dbdbdb),
+// borders, and logo placement come directly from Laxman_Ohol_Invoice_MH12ZL8197_e71bd374.pdf.
 import { jsPDF } from 'jspdf';
-import { formatDateIST, formatDateTimeIST } from './format.js';
+import { formatDateIST } from './format.js';
+import { computeGstBreakup } from './models.js';
+import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
-function pdfRupees(paise) {
+const PAGE_W = 595.28;
+const PAGE_H = 841.89;
+const LEFT = 34.482;
+const RIGHT = 560.798;
+const TABLE_W = RIGHT - LEFT; // 526.316 pt
+const CENTER_X = PAGE_W / 2;
+
+const TEXT_COLOR = [51, 51, 51]; // 0.200 0.200 0.200 rg
+const GRAY_FILL = [219, 219, 219]; // 0.859 0.859 0.859 rg
+const WHITE = [255, 255, 255];
+
+function pdfAmt(paise) {
   const safePaise = Number.isFinite(Number(paise)) ? Math.round(Number(paise)) : 0;
-  const negative = safePaise < 0;
-  const absPaise = Math.abs(safePaise);
-  const rupees = Math.floor(absPaise / 100);
-  const remPaise = String(absPaise % 100).padStart(2, '0');
-  const formatted = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(rupees);
-  return `${negative ? '-' : ''}Rs. ${formatted}.${remPaise}`;
+  return (safePaise / 100).toFixed(2);
+}
+
+function pdfQty(it) {
+  if (it.pricingTypeSnapshot === 'PER_SQFT') {
+    return Number(it.sqft || 0).toFixed(4);
+  }
+  return String(it.qty || 1);
 }
 
 export function getInvoicePdfFilename(inv) {
@@ -17,416 +34,423 @@ export function getInvoicePdfFilename(inv) {
   return `${safeNo}.pdf`;
 }
 
-function getStatusColors(status) {
-  if (status === 'PAID') return { bg: [220, 252, 231], fg: [22, 101, 52] };
-  if (status === 'PARTIAL') return { bg: [254, 243, 199], fg: [146, 64, 14] };
-  if (status === 'VOID') return { bg: [241, 245, 249], fg: [71, 85, 105] };
-  return { bg: [254, 226, 226], fg: [153, 27, 27] };
+// Draw a filled gray cell block with crisp 1.5pt white borders matching original PDF seams.
+function drawGrayCells(doc, topY, height, cells) {
+  doc.setFillColor(...GRAY_FILL);
+  doc.setDrawColor(...WHITE);
+  doc.setLineWidth(1.5);
+  cells.forEach((cell) => {
+    doc.rect(cell.x, topY, cell.w, height, 'FD');
+  });
+}
+
+// Render bold label immediately followed by normal value on the same baseline, optionally centered around cx.
+function drawCenteredLabelVal(doc, cx, baselineY, label, value, labelSize = 11.25, valSize = 10.5) {
+  doc.setFont('times', 'bold');
+  doc.setFontSize(labelSize);
+  const lw = doc.getTextWidth(label);
+  doc.setFont('times', 'normal');
+  doc.setFontSize(valSize);
+  const vw = doc.getTextWidth(value);
+  const startX = cx - (lw + vw) / 2;
+  doc.setTextColor(...TEXT_COLOR);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(labelSize);
+  doc.text(label, startX, baselineY);
+  doc.setFont('times', 'normal');
+  doc.setFontSize(valSize);
+  doc.text(value, startX + lw, baselineY);
 }
 
 export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageW = 210;
-  const pageH = 297;
-  const margin = 14;
-  const contentW = pageW - margin * 2; // 182mm
-
-  // Column x positions & widths for the line-items table
-  const col = {
-    num: margin + 2,
-    desc: margin + 10,
-    descW: 68,
-    qty: margin + 96,
-    rate: margin + 123,
-    disc: margin + 150,
-    amt: margin + contentW - 2,
-  };
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: [PAGE_W, PAGE_H] });
 
   function drawVoidWatermark() {
     if (inv.paymentStatus !== 'VOID') return;
     doc.saveGraphicsState();
-    doc.setFont('helvetica', 'bold');
+    doc.setFont('times', 'bold');
     doc.setFontSize(72);
     doc.setTextColor(220, 38, 38);
     if (typeof doc.GState === 'function') {
       doc.setGState(new doc.GState({ opacity: 0.12 }));
     }
-    doc.text('VOID', pageW / 2, pageH / 2, { align: 'center', angle: 30 });
+    doc.text('VOID', CENTER_X, PAGE_H / 2, { align: 'center', angle: 30 });
     doc.restoreGraphicsState();
   }
 
-  function ensureSpace(currentY, neededMm) {
-    if (currentY + neededMm <= pageH - 22) return currentY;
+  function ensureSpace(currentY, neededPt) {
+    if (currentY + neededPt <= PAGE_H - 34) return currentY;
     doc.addPage();
     drawVoidWatermark();
-    return margin + 4;
+    return 36;
   }
-
-  // Top brand stripe
-  doc.setFillColor(214, 40, 40);
-  doc.rect(0, 0, pageW, 3.2, 'F');
 
   drawVoidWatermark();
+  doc.setTextColor(...TEXT_COLOR);
 
-  let y = 14;
-
-  // Header left: Studio details
-  const businessName = settings?.businessName || '3M CAR CARE STUDIO AUNDH-BALEWADI';
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.setTextColor(15, 23, 42);
-  const nameLines = doc.splitTextToSize(businessName, 112);
-  doc.text(nameLines, margin, y);
-  let leftY = y + nameLines.length * 5.2;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.8);
-  doc.setTextColor(71, 85, 105);
-  if (settings?.address) {
-    const addrLines = doc.splitTextToSize(settings.address, 112);
-    doc.text(addrLines, margin, leftY);
-    leftY += addrLines.length * 4.2;
-  }
-  const studioMeta = [
-    settings?.phone ? `Ph: ${settings.phone}` : '',
-    settings?.gstNo ? `GSTIN: ${settings.gstNo}` : '',
-  ]
-    .filter(Boolean)
-    .join('  |  ');
-  if (studioMeta) {
-    doc.text(studioMeta, margin, leftY);
-    leftY += 4.2;
-  }
-
-  // Header right: Tax Invoice title & invoice metadata
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.setTextColor(214, 40, 40);
-  doc.text('TAX INVOICE', pageW - margin, y, { align: 'right' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text(String(inv.invoiceNo || ''), pageW - margin, y + 6, { align: 'right' });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text(`Date: ${formatDateIST(inv.invoiceDate)}`, pageW - margin, y + 11.2, { align: 'right' });
-
-  y = Math.max(leftY, y + 15) + 4;
-
-  // Header divider
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.35);
-  doc.line(margin, y, pageW - margin, y);
-  y += 6;
-
-  // 3-column metadata strip: Billed To | Vehicle Details | Payment Status
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('BILLED TO', margin, y);
-  doc.text('VEHICLE DETAILS', margin + 74, y);
-  doc.text('PAYMENT STATUS', margin + 138, y);
-
-  let custY = y + 4.8;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(15, 23, 42);
-  doc.text(String(inv.customerSnapshot?.name || '—'), margin, custY);
-  custY += 4.5;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  if (inv.customerSnapshot?.phone) {
-    doc.text(String(inv.customerSnapshot.phone), margin, custY);
-    custY += 4;
-  }
-  if (inv.customerSnapshot?.address) {
-    const cAddr = doc.splitTextToSize(inv.customerSnapshot.address, 68);
-    doc.text(cAddr, margin, custY);
-    custY += cAddr.length * 3.9;
-  }
-  if (inv.customerSnapshot?.gstNo) {
-    doc.text(`GSTIN: ${inv.customerSnapshot.gstNo}`, margin, custY);
-    custY += 4;
-  }
-
-  let vehY = y + 4.8;
-  const vehName = inv.vehicleSnapshot
-    ? `${inv.vehicleSnapshot.make || ''} ${inv.vehicleSnapshot.model || ''}`.trim() || '—'
-    : '—';
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(15, 23, 42);
-  doc.text(vehName, margin + 74, vehY);
-  vehY += 4.5;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  if (inv.vehicleSnapshot?.regNo) {
-    doc.text(String(inv.vehicleSnapshot.regNo).toUpperCase(), margin + 74, vehY);
-    vehY += 4;
-  }
-
-  // Payment status badge
-  const statusText = String(inv.paymentStatus || 'UNPAID');
-  const badgeCol = getStatusColors(statusText);
-  doc.setFillColor(...badgeCol.bg);
-  doc.roundedRect(margin + 138, y + 2, 26, 6.2, 1.5, 1.5, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...badgeCol.fg);
-  doc.text(statusText, margin + 151, y + 6.2, { align: 'center' });
-
-  y = Math.max(custY, vehY, y + 12) + 6;
-
-  // Items Table Header
-  function drawTableHeader(atY) {
-    doc.setFillColor(241, 245, 249);
-    doc.rect(margin, atY, contentW, 8, 'F');
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.3);
-    doc.rect(margin, atY, contentW, 8, 'S');
+  // 1. Exact 3M CAR CARE STUDIO+ Logo (original PDF: 228.663 x 45.000 at x=183.309, pdf_y=767.044)
+  try {
+    doc.addImage(STUDIO_LOGO_DATA_URL, 'PNG', 183.309, PAGE_H - (767.044 + 45.0), 228.663, 45.0);
+  } catch {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(15, 23, 42);
-    doc.text('#', col.num, atY + 5.2);
-    doc.text('Service / Treatment / Product', col.desc, atY + 5.2);
-    doc.text('Qty / SqFt', col.qty, atY + 5.2, { align: 'right' });
-    doc.text('Rate', col.rate, atY + 5.2, { align: 'right' });
-    doc.text('Disc', col.disc, atY + 5.2, { align: 'right' });
-    doc.text('Amount', col.amt, atY + 5.2, { align: 'right' });
-    return atY + 8;
+    doc.setFontSize(16);
+    doc.text('3M CAR CARE STUDIO', CENTER_X, 58, { align: 'center' });
   }
 
-  y = drawTableHeader(y);
+  // 2. Centered Firm Letterhead (exact pt baselines from original PDF)
+  const legalName = settings?.legalName || 'K.K.PUBLICITY';
+  doc.setFont('times', 'bold');
+  doc.setFontSize(12.6);
+  doc.setTextColor(...TEXT_COLOR);
+  doc.text(legalName, CENTER_X, PAGE_H - 742.366, { align: 'center' });
+
+  const addr =
+    settings?.address ||
+    '3M Car care Studio Aundh-Balewadi, Sr.No 157/158 Kalamkar Corner, near Jupiter Hospital, Opposite Rutupurna Society, Baner, Pune 411045, PUNE - 411045';
+  doc.setFont('times', 'normal');
+  doc.setFontSize(9.03);
+  const addrLines = doc.splitTextToSize(addr, 505);
+  const addrStartBaseline = PAGE_H - 730.835;
+  addrLines.slice(0, 3).forEach((ln, idx) => {
+    doc.text(ln, CENTER_X, addrStartBaseline + idx * 10.836, { align: 'center' });
+  });
+  const addrShift = Math.max(0, addrLines.length - 2) * 10.836;
+
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 706.868 + addrShift, 'Phone :', ` ${settings?.phone || ''}`);
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 693.355 + addrShift, 'StateCode :', ` ${settings?.stateCode || '27'}`);
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 679.842 + addrShift, 'PAN :', settings?.panNo ? ` ${settings.panNo}` : '');
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 666.342 + addrShift, 'GSTN :', settings?.gstNo ? ` ${settings.gstNo}` : '');
+
+  // TAX INVOICE heading & centered Invoice / Job numbers
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.25);
+  doc.text('TAX INVOICE', CENTER_X, PAGE_H - 640.229 + addrShift, { align: 'center' });
+
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 614.129 + addrShift, 'Tax Invoice No :', String(inv.invoiceNo || ''));
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 600.616 + addrShift, 'Job No : ', String(inv.jobNoSnapshot || '-'));
+
+  // 3. Two-Column Customer & Vehicle Block (exact coordinates)
+  const leftX = 35.232;
+  const rightX = 403.863;
+
+  function drawMeta(x, baselineY, label, value, boldVal = false, valSize = 10.5) {
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11.25);
+    doc.text(label, x, baselineY);
+    const lw = doc.getTextWidth(label);
+    doc.setFont('times', boldVal ? 'bold' : 'normal');
+    doc.setFontSize(boldVal ? 11.25 : valSize);
+    const maxW = x < rightX ? rightX - x - lw - 10 : RIGHT - x - lw;
+    const textVal = String(value || '');
+    if (textVal) {
+      const lines = doc.splitTextToSize(textVal, Math.max(40, maxW));
+      doc.text(lines[0], x + lw, baselineY);
+    }
+  }
+
+  const invDateStr = inv.invoiceDate ? `${formatDateIST(inv.invoiceDate)}.` : '';
+  const custAddr = inv.customerSnapshot?.address ? inv.customerSnapshot.address : ',,';
+  drawMeta(leftX, PAGE_H - 572.832 + addrShift, 'Date:', invDateStr, false, 10.5);
+  drawMeta(leftX, PAGE_H - 553.448 + addrShift, 'Name:', inv.customerSnapshot?.name || '', true, 11.25);
+  drawMeta(leftX, PAGE_H - 534.077 + addrShift, 'Phone-no:', inv.customerSnapshot?.phone || '', false, 10.5);
+  drawMeta(leftX, PAGE_H - 514.700 + addrShift, 'Email:', inv.customerSnapshot?.email || '', false, 10.5);
+  drawMeta(leftX, PAGE_H - 495.420 + addrShift, 'Address:', custAddr, false, 10.5);
+  drawMeta(leftX, PAGE_H - 476.237 + addrShift, 'GST:', inv.customerSnapshot?.gstNo || '', false, 10.5);
+
+  drawMeta(rightX, PAGE_H - 572.930 + addrShift, 'Make:', inv.vehicleSnapshot?.make || '', false, 11.25);
+  drawMeta(rightX, PAGE_H - 553.552 + addrShift, 'Model:', inv.vehicleSnapshot?.model || '', false, 11.25);
+  drawMeta(rightX, PAGE_H - 534.175 + addrShift, 'Reg-no:', inv.vehicleSnapshot?.regNo || '', false, 11.25);
+  drawMeta(
+    rightX,
+    PAGE_H - 514.797 + addrShift,
+    'Odometer:',
+    inv.odometerSnapshot ? ` ${inv.odometerSnapshot}` : ' -',
+    false,
+    11.25
+  );
+
+  // 4. SERVICE / TREATMENT Heading & Table
+  doc.setFont('times', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('SERVICE / TREATMENT', CENTER_X, PAGE_H - 463.456 + addrShift, { align: 'center' });
+
+  const svcCells = [
+    { key: 'item', label: 'Item', x: 34.482, w: 131.632 },
+    { key: 'hsn', label: 'HSN/SAC', x: 166.115, w: 67.670 },
+    { key: 'qty', label: 'Qty', x: 233.785, w: 63.332 },
+    { key: 'price', label: 'Price', x: 297.117, w: 63.140 },
+    { key: 'tax', label: 'Tax %', x: 360.256, w: 63.107 },
+    { key: 'disc', label: 'Discount', x: 423.363, w: 73.400 },
+    { key: 'final', label: 'Final Price', x: 496.764, w: 64.034 },
+  ];
+
+  let yTop = PAGE_H - 460.921 + addrShift; // 380.97 pt
+
+  function drawServiceHeader(atY) {
+    drawGrayCells(doc, atY, 24.839, svcCells);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11.25);
+    doc.setTextColor(...TEXT_COLOR);
+    const baseline = atY + 16.453;
+    svcCells.forEach((c) => {
+      doc.text(c.label, c.x + c.w / 2, baseline, { align: 'center' });
+    });
+    return atY + 24.839;
+  }
+
+  yTop = drawServiceHeader(yTop);
 
   const items = inv.itemsSnapshot || [];
-  items.forEach((it, idx) => {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    const descLines = doc.splitTextToSize(String(it.serviceNameSnapshot || ''), col.descW);
-    const rowH = Math.max(7.5, descLines.length * 4 + 3.4);
+  const defaultHsn = settings?.defaultHsnSac || '998729';
+  const taxRateNum = inv.taxMode === 'NONE' ? 0 : Number(inv.taxRate || 0);
 
-    if (y + rowH > pageH - 28) {
+  items.forEach((it) => {
+    doc.setFont('times', 'normal');
+    doc.setFontSize(11.25);
+    const descLines = doc.splitTextToSize(String(it.serviceNameSnapshot || ''), 124);
+    const rowH = Math.max(38, descLines.length * 13.5 + 16);
+
+    if (yTop + rowH > PAGE_H - 120) {
       doc.addPage();
       drawVoidWatermark();
-      y = drawTableHeader(margin + 2);
+      yTop = drawServiceHeader(36);
     }
 
-    if (idx % 2 === 1) {
-      doc.setFillColor(248, 250, 252);
-      doc.rect(margin, y, contentW, rowH, 'F');
-    }
+    const midY = yTop + rowH / 2 + 3.8;
+    const firstLineY = midY - ((descLines.length - 1) * 13.5) / 2;
 
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.2);
-    doc.line(margin, y + rowH, margin + contentW, y + rowH);
+    doc.setTextColor(...TEXT_COLOR);
+    doc.setFont('times', 'normal');
+    doc.setFontSize(11.25);
+    descLines.forEach((ln, i) => {
+      doc.text(ln, 38.067, firstLineY + i * 13.5);
+    });
 
-    doc.setTextColor(71, 85, 105);
-    doc.text(String(idx + 1), col.num, y + 5);
+    doc.text(String(it.hsnSac || defaultHsn), svcCells[1].x + svcCells[1].w / 2, midY, { align: 'center' });
 
-    doc.setTextColor(15, 23, 42);
-    doc.text(descLines, col.desc, y + 5);
+    const qtyText = pdfQty(it);
+    doc.setFontSize(it.pricingTypeSnapshot === 'PER_SQFT' ? 7.5 : 11.25);
+    doc.text(qtyText, svcCells[2].x + svcCells[2].w / 2, it.pricingTypeSnapshot === 'PER_SQFT' ? midY - 1.2 : midY, {
+      align: 'center',
+    });
 
-    const qtyText =
-      it.pricingTypeSnapshot === 'PER_SQFT' ? `${it.sqft} sq ft` : String(it.qty || 1);
-    doc.text(qtyText, col.qty, y + 5, { align: 'right' });
-    doc.text(pdfRupees(it.rate), col.rate, y + 5, { align: 'right' });
+    doc.setFontSize(11.25);
+    doc.text(pdfAmt(it.rate), svcCells[3].x + svcCells[3].w / 2, midY, { align: 'center' });
+    doc.text(`${taxRateNum}%`, svcCells[4].x + svcCells[4].w / 2, midY, { align: 'center' });
 
     const discText = it.discountAmount
       ? it.discountType === 'PERCENT'
-        ? `${it.discountValue}% (-${pdfRupees(it.discountAmount)})`
-        : `-${pdfRupees(it.discountAmount)}`
-      : '-';
-    doc.setTextColor(71, 85, 105);
-    doc.setFontSize(discText.length > 14 ? 7.2 : 8.2);
-    doc.text(discText, col.disc, y + 5, { align: 'right' });
+        ? Number(it.discountValue || 0).toFixed(2)
+        : `Rs.${pdfAmt(it.discountAmount)}`
+      : '0.00';
+    doc.setFontSize(discText.length > 8 ? 8.5 : 11.25);
+    doc.text(discText, svcCells[5].x + svcCells[5].w / 2, midY, { align: 'center' });
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text(pdfRupees(it.amount), col.amt, y + 5, { align: 'right' });
+    doc.setFontSize(11.25);
+    doc.text(pdfAmt(it.amount), RIGHT - 4.5, midY, { align: 'right' });
 
-    y += rowH;
+    yTop += rowH;
   });
 
-  // Outer table side border for clean closure
-  y += 6;
-
-  // Compute Quotation Maker PDF breakdown
-  const grossSub =
-    inv.grossSubtotal ??
-    items.reduce((s, it) => s + (it.grossAmount ?? it.amount ?? 0), 0);
-  const lineDisc =
-    inv.lineDiscountTotal ??
-    items.reduce((s, it) => s + (it.discountAmount || 0), 0);
+  // Service Total row (white background, matching original PDF!)
   const invDisc = inv.discountAmount || 0;
   const afterDisc = Math.max(0, (inv.subtotal ?? 0) - invDisc);
-  const hasAnyDisc = lineDisc > 0 || invDisc > 0;
-  const computedTaxable =
+  const taxableValue =
     inv.taxableValue ??
     (inv.taxMode === 'INCLUSIVE'
-      ? Math.round(afterDisc / (1 + Number(inv.taxRate || 0) / 100))
+      ? Math.round(afterDisc / (1 + taxRateNum / 100))
       : afterDisc);
 
-  const summaryRows = [
-    { label: 'Gross Amount', value: pdfRupees(lineDisc > 0 ? grossSub : inv.subtotal) },
-  ];
-  if (lineDisc > 0) summaryRows.push({ label: 'Line Discount', value: `-${pdfRupees(lineDisc)}` });
-  if (invDisc > 0) summaryRows.push({ label: 'Invoice Discount', value: `-${pdfRupees(invDisc)}` });
-  if (hasAnyDisc) summaryRows.push({ label: 'Discounted Amount', value: pdfRupees(afterDisc) });
-  if (inv.taxMode !== 'NONE') {
-    summaryRows.push({ label: 'Taxable Value', value: pdfRupees(computedTaxable) });
-    summaryRows.push({
-      label: `GST @ ${inv.taxRate}% (${inv.taxMode === 'INCLUSIVE' ? 'included' : 'added'})`,
-      value: pdfRupees(inv.taxAmount),
-    });
-  }
-  if (inv.roundOff) summaryRows.push({ label: 'Round-off', value: pdfRupees(inv.roundOff) });
-  summaryRows.push({ label: 'Grand Total', value: pdfRupees(inv.grandTotal), grand: true });
-  summaryRows.push({ label: 'Paid', value: pdfRupees(inv.paidAmount || 0) });
-  summaryRows.push({ label: 'Balance Due', value: pdfRupees(inv.balance || 0), bold: true });
+  yTop += 10;
+  yTop = ensureSpace(yTop, 28);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.25);
+  doc.setTextColor(...TEXT_COLOR);
+  doc.text('Total', 38.067, yTop + 13);
+  doc.text(pdfAmt(inv.subtotal), RIGHT - 4.5, yTop + 13, { align: 'right' });
+  yTop += 26;
 
-  const boxH = summaryRows.length * 5.8 + 8;
-  y = ensureSpace(y, boxH + 14);
-
-  // Left note panel
-  const footerLine =
-    inv.taxMode === 'EXCLUSIVE'
-      ? `GST @ ${inv.taxRate}% added extra on taxable value.`
-      : inv.taxMode === 'NONE'
-        ? 'No GST applied.'
-        : settings?.footerText || 'The above mentioned price is inclusive of GST';
-
-  let noteY = y + 4;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  if (settings?.upiId) {
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
-    doc.text(`UPI ID: ${settings.upiId}`, margin, noteY);
-    noteY += 5;
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(71, 85, 105);
-  }
-  const footLines = doc.splitTextToSize(footerLine, 84);
-  doc.text(footLines, margin, noteY);
-  noteY += footLines.length * 4 + 2;
-  doc.text('Thank you for choosing 3M Car Care Studio.', margin, noteY);
-
-  // Right Totals Box
-  const boxX = margin + 96;
-  const boxW = contentW - 96;
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(boxX, y, boxW, boxH, 1.5, 1.5, 'FD');
-
-  let ty = y + 5.5;
-  summaryRows.forEach((row) => {
-    if (row.grand) {
-      doc.setDrawColor(148, 163, 184);
-      doc.setLineWidth(0.3);
-      doc.line(boxX + 3, ty - 3.6, boxX + boxW - 3, ty - 3.6);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text(row.label, boxX + 4, ty + 0.8);
-      doc.text(row.value, boxX + boxW - 4, ty + 0.8, { align: 'right' });
-      ty += 6.8;
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.2);
-      doc.line(boxX + 3, ty - 4.2, boxX + boxW - 3, ty - 4.2);
-    } else {
-      doc.setFont('helvetica', row.bold ? 'bold' : 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(row.bold ? 15 : 71, row.bold ? 23 : 85, row.bold ? 42 : 105);
-      doc.text(row.label, boxX + 4, ty);
-      doc.text(row.value, boxX + boxW - 4, ty, { align: 'right' });
-      ty += 5.5;
-    }
+  // 5. GST Breakup Table (exact cell widths from original PDF)
+  const gst = computeGstBreakup({
+    taxAmount: inv.taxAmount || 0,
+    taxRate: taxRateNum,
+    taxMode: inv.taxMode,
+    studioStateCode: settings?.stateCode || '27',
+    customerGstNo: inv.customerSnapshot?.gstNo || '',
   });
 
-  y = Math.max(y + boxH, noteY + 2) + 8;
+  const taxCells = [
+    { x: 34.482, w: 55.524, lines: ['Amount'] },
+    { x: 90.006, w: 41.451, lines: ['CGST', '%'] },
+    { x: 131.458, w: 57.216, lines: ['CGST', 'Amt'] },
+    { x: 188.673, w: 45.111, lines: ['SGST', '%'] },
+    { x: 233.785, w: 94.921, lines: ['SGST Amt'] },
+    { x: 328.706, w: 63.097, lines: ['IGST %'] },
+    { x: 391.803, w: 104.961, lines: ['IGST Amt'] },
+    { x: 496.764, w: 64.034, lines: ['Tax'] },
+  ];
 
-  // Payments Received table (when payments exist)
-  if (payments.length > 0) {
-    y = ensureSpace(y, 18 + payments.length * 6);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('Payments Received', margin, y);
-    y += 3.5;
+  yTop = ensureSpace(yTop, 90);
+  drawGrayCells(doc, yTop, 32.669, taxCells);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.25);
+  doc.setTextColor(...TEXT_COLOR);
+  taxCells.forEach((c) => {
+    const cx = c.x + c.w / 2;
+    if (c.lines.length === 1) {
+      doc.text(c.lines[0], cx, yTop + 20.368, { align: 'center' });
+    } else {
+      doc.text(c.lines[0], cx, yTop + 13.618, { align: 'center' });
+      doc.text(c.lines[1], cx, yTop + 27.118, { align: 'center' });
+    }
+  });
+  yTop += 32.669;
 
-    doc.setFillColor(241, 245, 249);
-    doc.rect(margin, y, contentW, 6.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
-    doc.text('Date', margin + 2, y + 4.4);
-    doc.text('Type', margin + 46, y + 4.4);
-    doc.text('Mode', margin + 68, y + 4.4);
-    doc.text('Reference / Reason', margin + 88, y + 4.4);
-    doc.text('Amount', margin + contentW - 2, y + 4.4, { align: 'right' });
-    y += 6.5;
+  // GST data row
+  doc.setFont('times', 'normal');
+  doc.setFontSize(11.25);
+  const gstMidY = yTop + 16.5;
+  doc.text(pdfAmt(taxableValue), taxCells[0].x + taxCells[0].w / 2, gstMidY, { align: 'center' });
+  doc.text(`${gst.cgstRate} %`, taxCells[1].x + taxCells[1].w / 2, gstMidY, { align: 'center' });
+  doc.text(pdfAmt(gst.cgstAmount), taxCells[2].x + taxCells[2].w / 2, gstMidY, { align: 'center' });
+  doc.text(`${gst.sgstRate} %`, taxCells[3].x + taxCells[3].w / 2, gstMidY, { align: 'center' });
+  doc.text(pdfAmt(gst.sgstAmount), taxCells[4].x + taxCells[4].w / 2, gstMidY, { align: 'center' });
+  doc.text(`${gst.igstRate} %`, taxCells[5].x + taxCells[5].w / 2, gstMidY, { align: 'center' });
+  doc.text(pdfAmt(gst.igstAmount), taxCells[6].x + taxCells[6].w / 2, gstMidY, { align: 'center' });
+  doc.text(pdfAmt(gst.totalTax), RIGHT - 4.5, gstMidY, { align: 'right' });
+  yTop += 25.5;
 
+  // 6. Shaded Summary Rows (exact heights & cells from original PDF!)
+  const summaryTotalRowCells = [
+    { x: 34.482, w: 131.632 },
+    { x: 166.115, w: 67.670 },
+    { x: 233.785, w: 63.332 },
+    { x: 297.117, w: 94.686 },
+    { x: 391.803, w: 68.135 },
+    { x: 459.938, w: 100.860 },
+  ];
+
+  // Taxable Total row (gray!)
+  drawGrayCells(doc, yTop, 19.169, summaryTotalRowCells);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.25);
+  doc.setTextColor(...TEXT_COLOR);
+  doc.text('Total', 38.067, yTop + 13.618);
+  doc.text(pdfAmt(taxableValue), RIGHT - 4.5, yTop + 13.618, { align: 'right' });
+  yTop += 19.169 + 5.67;
+
+  function drawSummaryRow(label, value, { height = 19.169, labelSize = 11.25, mergedLeft = false } = {}) {
+    yTop = ensureSpace(yTop, height + 4);
+    const cells = mergedLeft
+      ? [
+          { x: 34.482, w: 262.634 },
+          { x: 297.117, w: 94.686 },
+          { x: 391.803, w: 68.135 },
+          { x: 459.938, w: 100.860 },
+        ]
+      : summaryTotalRowCells;
+    drawGrayCells(doc, yTop, height, cells);
+    doc.setFont('times', 'bold');
+    doc.setTextColor(...TEXT_COLOR);
+    doc.setFontSize(labelSize);
+    doc.text(label, 38.067, yTop + (labelSize > 12 ? 15.774 : 13.618));
+    doc.setFontSize(11.25);
+    doc.text(value, RIGHT - 4.5, yTop + (labelSize > 12 ? 14.968 : 13.618), { align: 'right' });
+    yTop += height;
+  }
+
+  if (invDisc > 0) {
+    drawSummaryRow('Invoice Discount', `-${pdfAmt(invDisc)}`);
+  }
+  drawSummaryRow('Net Total', pdfAmt(inv.grandTotal), { mergedLeft: true });
+  drawSummaryRow('Total Amount Without Tax', pdfAmt(taxableValue));
+  drawSummaryRow('Total Tax Amount', pdfAmt(inv.taxAmount));
+  if (inv.roundOff) {
+    drawSummaryRow('Round-off', pdfAmt(inv.roundOff));
+  }
+  drawSummaryRow('Total Amount Payable', pdfAmt(inv.grandTotal), {
+    height: 21.869,
+    labelSize: 13.5,
+    mergedLeft: true,
+  });
+
+  if ((inv.paidAmount || 0) > 0 && (inv.balance || 0) > 0) {
+    drawSummaryRow('Amount Paid', pdfAmt(inv.paidAmount));
+    drawSummaryRow('Balance Due', pdfAmt(inv.balance));
+  }
+
+  // 7. Payments Section (exact coordinates & font sizes from original PDF)
+  yTop += 15;
+  yTop = ensureSpace(yTop, 66);
+  doc.setFont('times', 'normal');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...TEXT_COLOR);
+  doc.text('Payments', 43.736, yTop + 10);
+  yTop += 15.5;
+
+  const payCells = [
+    { x: 34.482, w: 131.632, label: 'Payment Option', size: 11.25 },
+    { x: 166.115, w: 67.670, label: 'Number', size: 11.25 },
+    { x: 233.785, w: 94.921, label: 'Amount', size: 11.25 },
+    { x: 328.706, w: 94.658, label: 'Paid On', size: 11.25 },
+    { x: 423.363, w: 73.400, label: 'Date', size: 11.25 },
+    { x: 496.764, w: 64.034, label: 'Name', size: 9.03 },
+  ];
+
+  drawGrayCells(doc, yTop, 24.839, payCells);
+  doc.setFont('times', 'bold');
+  doc.setTextColor(...TEXT_COLOR);
+  payCells.forEach((c) => {
+    doc.setFontSize(c.size);
+    doc.text(c.label, c.x + c.w / 2, yTop + (c.size < 10 ? 15.656 : 16.453), { align: 'center' });
+  });
+  yTop += 24.839;
+
+  if (payments.length === 0) {
+    doc.setFont('times', 'normal');
+    doc.setFontSize(11.25);
+    doc.text('No payments recorded yet.', 37.317, yTop + 22);
+    yTop += 34;
+  } else {
     payments.forEach((p) => {
-      y = ensureSpace(y, 7);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.8);
-      doc.setTextColor(51, 65, 85);
-      doc.text(formatDateTimeIST(p.paidAt), margin + 2, y + 4.5);
-      doc.text(String(p.type || ''), margin + 46, y + 4.5);
-      doc.text(String(p.mode || ''), margin + 68, y + 4.5);
-      const refText = doc.splitTextToSize(String(p.upiRef || p.reason || '-'), 60);
-      doc.text(refText[0], margin + 88, y + 4.5);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(p.type === 'REFUND' ? 185 : 15, p.type === 'REFUND' ? 28 : 23, p.type === 'REFUND' ? 28 : 42);
+      doc.setFont('times', 'normal');
+      doc.setFontSize(11.25);
+      const nameClean = String(inv.customerSnapshot?.name || '').replace(/^(Mr\.|Mrs\.|Ms\.)\s*/i, '').replace(/\.$/, '');
+      const nameLines = doc.splitTextToSize(nameClean, 56);
+      const rowH = Math.max(38, nameLines.length * 13.5 + 14);
+      yTop = ensureSpace(yTop, rowH + 10);
+      const midY = yTop + rowH / 2 + 3.5;
+
+      doc.text(String(p.type === 'REFUND' ? `${p.mode} (R)` : p.mode || ''), 37.317, midY);
+      if (p.upiRef) {
+        doc.setFontSize(8.5);
+        doc.text(String(p.upiRef), payCells[1].x + payCells[1].w / 2, midY, { align: 'center' });
+        doc.setFontSize(11.25);
+      }
       doc.text(
-        p.type === 'REFUND' ? `-${pdfRupees(p.amount)}` : pdfRupees(p.amount),
-        margin + contentW - 2,
-        y + 4.5,
-        { align: 'right' }
+        p.type === 'REFUND' ? `-${pdfAmt(p.amount)}` : pdfAmt(p.amount),
+        payCells[2].x + payCells[2].w / 2,
+        midY,
+        { align: 'center' }
       );
-      doc.setDrawColor(226, 232, 240);
-      doc.line(margin, y + 6.5, margin + contentW, y + 6.5);
-      y += 6.5;
+      doc.text(formatDateIST(p.paidAt), payCells[4].x + payCells[4].w / 2, midY, { align: 'center' });
+
+      const nameFirstY = midY - ((nameLines.length - 1) * 13.5) / 2;
+      nameLines.forEach((ln, i) => {
+        doc.text(ln, payCells[5].x + payCells[5].w / 2, nameFirstY + i * 13.5, { align: 'center' });
+      });
+
+      yTop += rowH;
     });
-    y += 8;
   }
 
-  // Signature block
-  y = ensureSpace(y, 24);
-  const sigY = Math.max(y + 10, pageH - 36);
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.3);
-  doc.line(margin, sigY, margin + 52, sigY);
-  doc.line(pageW - margin - 58, sigY, pageW - margin, sigY);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
-  doc.text('Customer Signature', margin, sigY + 4.2);
-  doc.text('Authorized Signatory', pageW - margin, sigY + 4.2, { align: 'right' });
-
-  // Page numbering footer
-  const totalPages = doc.getNumberOfPages();
-  for (let i = 1; i <= totalPages; i += 1) {
-    doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(148, 163, 184);
-    doc.text(
-      `${inv.invoiceNo || 'Invoice'}  |  Page ${i} of ${totalPages}`,
-      pageW / 2,
-      pageH - 7,
-      { align: 'center' }
-    );
-  }
+  // 8. Signature line (exact wording & placement from original PDF: pdf_y=90.813)
+  yTop = ensureSpace(yTop, 42);
+  const sigY = Math.max(yTop + 28, PAGE_H - 90.813);
+  doc.setFont('times', 'normal');
+  doc.setFontSize(11.25);
+  doc.setTextColor(...TEXT_COLOR);
+  doc.text('Authorised Signatory___________________    Customer Signature: ____________________', 86.236, sigY);
 
   return doc;
 }

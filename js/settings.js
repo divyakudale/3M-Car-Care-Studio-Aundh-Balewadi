@@ -25,10 +25,14 @@ export async function renderSettings(container) {
   const currentCounters = settings.counters?.[fyCode] || { invoice: 0, job: 0 };
 
   // 1. Business & Tax Settings
+  const legalNameIn = el('input', { type: 'text', className: 'form-input', value: settings.legalName || '', placeholder: 'e.g. K.K.PUBLICITY' });
   const businessNameIn = el('input', { type: 'text', className: 'form-input', value: settings.businessName || '' });
   const addressIn = el('input', { type: 'text', className: 'form-input', value: settings.address || '' });
   const phoneIn = el('input', { type: 'text', className: 'form-input mono', value: settings.phone || '' });
-  const gstIn = el('input', { type: 'text', className: 'form-input mono', value: settings.gstNo || '', placeholder: 'e.g. 27AAAAA0000A1Z5' });
+  const stateCodeIn = el('input', { type: 'text', className: 'form-input mono', maxLength: '2', value: settings.stateCode || '27', placeholder: '27' });
+  const panIn = el('input', { type: 'text', className: 'form-input mono', maxLength: '10', value: settings.panNo || '', placeholder: 'e.g. ABBFK2867K' });
+  const gstIn = el('input', { type: 'text', className: 'form-input mono', value: settings.gstNo || '', placeholder: 'e.g. 27ABBFK2867K1ZZ' });
+  const defaultHsnIn = el('input', { type: 'text', className: 'form-input mono', value: settings.defaultHsnSac || '998729', placeholder: '998729' });
   const upiIn = el('input', { type: 'text', className: 'form-input mono', value: settings.upiId || '', placeholder: 'e.g. studio@icici' });
 
   const taxModeSelect = el(
@@ -72,10 +76,14 @@ export async function renderSettings(container) {
         'settings',
         {
           ...latest,
+          legalName: legalNameIn.value.trim(),
           businessName,
           address: addressIn.value.trim(),
           phone: phoneIn.value.trim(),
+          stateCode: stateCodeIn.value.trim(),
+          panNo: panIn.value.trim().toUpperCase(),
           gstNo: gstIn.value.trim().toUpperCase(),
+          defaultHsnSac: defaultHsnIn.value.trim() || '998729',
           upiId: upiIn.value.trim(),
           taxMode: taxModeSelect.value,
           taxRate,
@@ -93,24 +101,40 @@ export async function renderSettings(container) {
         el('h2', { className: 'section-title', text: 'Studio Details & Tax' }),
       ]),
       el('div', { className: 'form-grid' }, [
-        el('div', { className: 'form-field is-full' }, [
-          el('label', { className: 'form-label', text: 'Business Name *' }),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Business / Brand Name *' }),
           businessNameIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Legal / Firm Name' }),
+          legalNameIn,
         ]),
         el('div', { className: 'form-field is-full' }, [
           el('label', { className: 'form-label', text: 'Address' }),
           addressIn,
         ]),
         el('div', { className: 'form-field' }, [
-          el('label', { className: 'form-label', text: 'Studio Phone' }),
+          el('label', { className: 'form-label', text: 'Studio Phone(s)' }),
           phoneIn,
         ]),
         el('div', { className: 'form-field' }, [
-          el('label', { className: 'form-label', text: 'GST Number' }),
+          el('label', { className: 'form-label', text: 'GSTN / GST Number' }),
           gstIn,
         ]),
         el('div', { className: 'form-field' }, [
-          el('label', { className: 'form-label', text: 'UPI ID (for invoice QR)' }),
+          el('label', { className: 'form-label', text: 'State Code' }),
+          stateCodeIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'PAN' }),
+          panIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Default HSN/SAC Code' }),
+          defaultHsnIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'UPI ID (for invoice)' }),
           upiIn,
         ]),
         el('div', { className: 'form-field' }, [
@@ -121,7 +145,7 @@ export async function renderSettings(container) {
           el('label', { className: 'form-label', text: 'Tax Rate (%)' }),
           taxRateIn,
         ]),
-        el('div', { className: 'form-field' }, [
+        el('div', { className: 'form-field is-full' }, [
           el('label', { className: 'form-label', text: 'Invoice Footer Text' }),
           footerIn,
         ]),
