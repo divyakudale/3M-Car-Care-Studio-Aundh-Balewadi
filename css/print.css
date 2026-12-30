@@ -1,0 +1,82 @@
+/* Print Stylesheet — Crisp A4 Layout for Job Cards and Invoices */
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+.sidebar,
+.topbar,
+.bottom-nav,
+.toast-region,
+.modal-root,
+.no-print,
+.detail-back {
+  display: none !important;
+}
+
+html,
+body {
+  background: #ffffff !important;
+  color: #000000 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.app-shell,
+.main-column {
+  display: block !important;
+  width: 100% !important;
+  min-height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.page-content {
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
+  width: 100% !important;
+}
+
+.print-sheet {
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  background: #ffffff !important;
+}
+
+.print-header,
+.info-grid,
+.totals-box,
+.data-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.table-wrap {
+  overflow: visible !important;
+  border-color: #cbd5e1 !important;
+}
+
+.data-table th {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.totals-box,
+.status-tag,
+.void-watermark {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.totals-box {
+  background: #f8fafc !important;
+}
+
+a {
+  color: inherit !important;
+  text-decoration: none !important;
+}
