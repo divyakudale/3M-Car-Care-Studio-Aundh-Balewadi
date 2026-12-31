@@ -220,6 +220,11 @@ async function ensureSeedData() {
     if (existingSettings.panNo === undefined) patch.panNo = DEFAULT_SETTINGS.panNo;
     if (!existingSettings.gstNo) patch.gstNo = DEFAULT_SETTINGS.gstNo;
     if (!existingSettings.defaultHsnSac) patch.defaultHsnSac = DEFAULT_SETTINGS.defaultHsnSac;
+    if (!existingSettings.numberingStyle) {
+      if ((existingSettings.invoicePrefix || 'INV') === 'INV') patch.invoicePrefix = '';
+      if ((existingSettings.jobPrefix || 'JOB') === 'JOB') patch.jobPrefix = '';
+      patch.numberingStyle = 'PLAIN';
+    }
 
     if (Object.keys(patch).length > 0) {
       const tx = dbInstance.transaction(['settings'], 'readwrite');
@@ -371,7 +376,9 @@ export async function nextDocNumberInTx(tx, type, fyCode) {
   const settings = await reqToPromise(settingsStore.get(1));
   const counters = { ...(settings.counters || {}) };
   const fyCounters = { ...(counters[fyCode] || { invoice: 0, job: 0 }) };
-  const prefix = type === 'invoice' ? settings.invoicePrefix || 'INV' : settings.jobPrefix || 'JOB';
+  const prefix = String(
+    type === 'invoice' ? settings.invoicePrefix ?? '' : settings.jobPrefix ?? ''
+  ).trim();
   const nextSeq = Number(fyCounters[type] || 0) + 1;
   fyCounters[type] = nextSeq;
   counters[fyCode] = fyCounters;
@@ -382,6 +389,7 @@ export async function nextDocNumberInTx(tx, type, fyCode) {
       updatedAt: new Date().toISOString(),
     })
   );
+  if (!prefix) return String(nextSeq);
   const padded = String(nextSeq).padStart(4, '0');
   return `${prefix}-${fyCode}-${padded}`;
 }

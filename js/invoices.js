@@ -11,6 +11,7 @@ import {
   getPaymentStatus,
   parseRupeesToPaise,
   resolveServiceRate,
+  toPlainDocNumber,
 } from './models.js';
 import { formatDateIST, formatDateTimeIST, formatPhoneDisplay, formatRupees, paiseToInputString, todayISODateIST } from './format.js';
 import {
@@ -694,6 +695,22 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
   syncCustomers();
   syncVehicles();
 
+  const invNoIn = el('input', {
+    type: 'text',
+    className: 'form-input mono',
+    placeholder: 'Auto (e.g. 3791)',
+    value: existingInv ? toPlainDocNumber(existingInv.invoiceNo) : '',
+  });
+  const jobNoIn = el('input', {
+    type: 'text',
+    className: 'form-input mono',
+    placeholder: 'e.g. 4399',
+    value: existingInv
+      ? toPlainDocNumber(existingInv.jobNoSnapshot)
+      : sourceJob
+        ? toPlainDocNumber(sourceJob.jobNo)
+        : '',
+  });
   const invDateIn = el('input', {
     type: 'date',
     className: 'form-input',
@@ -1142,7 +1159,8 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
     const vehicleSnapshot = vehicle
       ? { regNo: vehicle.regNo || '', make: vehicle.make || '', model: vehicle.model || '', segment: vehicle.segment || '' }
       : null;
-    const jobNoSnapshot = existingInv?.jobNoSnapshot || sourceJob?.jobNo || '';
+    const enteredInvNo = invNoIn.value.trim();
+    const jobNoSnapshot = jobNoIn.value.trim();
     const odometerSnapshot = existingInv?.odometerSnapshot || sourceJob?.odometer || '';
 
     await withSubmitLock(saveInvBtn, async () => {
@@ -1155,6 +1173,7 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
             'invoices',
             {
               ...existingInv,
+              invoiceNo: enteredInvNo || toPlainDocNumber(existingInv.invoiceNo) || existingInv.invoiceNo,
               customerId: cId,
               vehicleId: vehicle?.id || null,
               invoiceDate: invDateIn.value,
@@ -1188,7 +1207,7 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
           const fyCode = getFinancialYearCode(invDateIn.value);
           const now = new Date().toISOString();
           const created = await db.runTransaction(['invoices', 'jobs', 'settings', 'auditLog'], 'readwrite', async (tx, req) => {
-            const invoiceNo = await db.nextDocNumberInTx(tx, 'invoice', fyCode);
+            const invoiceNo = enteredInvNo || (await db.nextDocNumberInTx(tx, 'invoice', fyCode));
             const payload = {
               invoiceNo,
               jobId: sourceJob?.id || null,
@@ -1291,6 +1310,8 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
           custSelect,
         ]),
         el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Vehicle' }), vehSelect]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Tax Invoice No' }), invNoIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Job No' }), jobNoIn]),
         el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Invoice Date' }), invDateIn]),
         el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'GST Rate (%)' }), taxRateIn]),
         el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'GST Pricing Rule' }), gstInclusiveWrap]),
@@ -1614,8 +1635,8 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'PAN :' }), document.createTextNode(settings?.panNo ? ` ${settings.panNo}` : '')]),
       el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'GSTN :' }), document.createTextNode(settings?.gstNo ? ` ${settings.gstNo}` : '')]),
       el('div', { className: 'inv-doc-title', text: 'TAX INVOICE' }),
-      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Tax Invoice No :' }), document.createTextNode(String(inv.invoiceNo || ''))]),
-      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Job No : ' }), document.createTextNode(String(inv.jobNoSnapshot || '-'))]),
+      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Tax Invoice No :' }), document.createTextNode(toPlainDocNumber(inv.invoiceNo))]),
+      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Job No : ' }), document.createTextNode(toPlainDocNumber(inv.jobNoSnapshot) || '-')]),
     ]),
 
     // 2. Two-column Customer & Vehicle metadata (matching exact bold/normal weights)

@@ -59,8 +59,9 @@ export const DEFAULT_SETTINGS = {
   gstNo: '27ABBFK2867K1ZZ',
   defaultHsnSac: '998729',
   upiId: '',
-  invoicePrefix: 'INV',
-  jobPrefix: 'JOB',
+  invoicePrefix: '',
+  jobPrefix: '',
+  numberingStyle: 'PLAIN',
   counters: {},
   taxMode: 'INCLUSIVE',
   taxRate: 18,
@@ -257,10 +258,22 @@ export function getFinancialYearCode(isoDate) {
   return `${String(startYear).slice(-2)}${String(endYear).slice(-2)}`;
 }
 
-// Spec §7: Format e.g. INV-2627-0001.
+// Matches reference invoice PDFs: plain sequential numbers (e.g. 3791, 4399) when prefix is blank;
+// optional prefix format (e.g. INV-2627-0001) only when explicitly configured in Settings.
 export function formatDocNumber(prefix, fyCode, seq) {
+  const cleanPrefix = String(prefix || '').trim();
+  if (!cleanPrefix) return String(seq);
   const padded = String(seq).padStart(4, '0');
-  return `${prefix}-${fyCode}-${padded}`;
+  return `${cleanPrefix}-${fyCode}-${padded}`;
+}
+
+// Convert legacy prefixed numbers like INV-2627-0003 / JOB-2627-0004 to plain numbers (3 / 4) for PDF display.
+export function toPlainDocNumber(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const legacyMatch = str.match(/^(?:INV|JOB)-\d{4}-0*(\d+)$/i);
+  if (legacyMatch) return legacyMatch[1];
+  return str;
 }
 
 // Spec §6 + Quotation Maker PDF §3: Line amount & line-level discount calculation.

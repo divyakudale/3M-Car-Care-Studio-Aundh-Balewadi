@@ -155,8 +155,8 @@ export async function renderSettings(container) {
   );
 
   // 2. Document Numbering (Spec §8.9: counters can only go up)
-  const invPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.invoicePrefix || 'INV', maxLength: '8' });
-  const jobPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.jobPrefix || 'JOB', maxLength: '8' });
+  const invPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.invoicePrefix ?? '', maxLength: '8', placeholder: 'Blank = plain (e.g. 3791)' });
+  const jobPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.jobPrefix ?? '', maxLength: '8', placeholder: 'Blank = plain (e.g. 4399)' });
   const nextInvIn = el('input', {
     type: 'number',
     className: 'form-input mono',
@@ -181,11 +181,6 @@ export async function renderSettings(container) {
     const jobPrefix = jobPrefixIn.value.trim().toUpperCase();
     const nextInv = Number(nextInvIn.value);
     const nextJob = Number(nextJobIn.value);
-
-    if (!invPrefix || !jobPrefix) {
-      toast('Prefixes cannot be empty.', 'error');
-      return;
-    }
 
     await withSubmitLock(saveNumberingBtn, async () => {
       const latest = await db.get('settings', 1);
@@ -218,7 +213,7 @@ export async function renderSettings(container) {
       ]),
       el('div', { className: 'form-grid' }, [
         el('div', { className: 'form-field' }, [
-          el('label', { className: 'form-label', text: 'Invoice Prefix' }),
+          el('label', { className: 'form-label', text: 'Invoice Prefix (optional)' }),
           invPrefixIn,
         ]),
         el('div', { className: 'form-field' }, [
@@ -226,7 +221,7 @@ export async function renderSettings(container) {
           nextInvIn,
         ]),
         el('div', { className: 'form-field' }, [
-          el('label', { className: 'form-label', text: 'Job Prefix' }),
+          el('label', { className: 'form-label', text: 'Job Prefix (optional)' }),
           jobPrefixIn,
         ]),
         el('div', { className: 'form-field' }, [

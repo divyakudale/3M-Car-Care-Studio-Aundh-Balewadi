@@ -3,7 +3,7 @@
 // with zero URLs, headers, or footers.
 import { jsPDF } from 'jspdf';
 import { formatDateIST } from './format.js';
-import { computeGstBreakup } from './models.js';
+import { computeGstBreakup, toPlainDocNumber } from './models.js';
 import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
 const PAGE_W = 595.28;
@@ -126,8 +126,8 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   doc.setFontSize(11.25);
   doc.text('TAX INVOICE', CENTER_X, PAGE_H - 640.229 + addrShift, { align: 'center' });
 
-  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 614.129 + addrShift, 'Tax Invoice No :', String(inv.invoiceNo || ''));
-  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 600.616 + addrShift, 'Job No : ', String(inv.jobNoSnapshot || '-'));
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 614.129 + addrShift, 'Tax Invoice No :', toPlainDocNumber(inv.invoiceNo));
+  drawCenteredLabelVal(doc, CENTER_X, PAGE_H - 600.616 + addrShift, 'Job No : ', toPlainDocNumber(inv.jobNoSnapshot) || '-');
 
   // 3. Two-Column Customer & Vehicle Block (exact coordinates)
   const leftX = 35.232;
