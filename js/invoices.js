@@ -26,6 +26,7 @@ import {
 } from './ui.js';
 import { openCustomerModal } from './customers.js';
 import { canSharePdfFile, createInvoicePdfBundle, downloadInvoicePdf, getInvoicePdfFilename } from './invoicePdf.js';
+import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
 let invFilter = { status: 'ACTIVE', search: '' };
 
@@ -1622,7 +1623,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     // 1. Centered Letterhead with exact extracted 3M CAR CARE STUDIO+ logo
     el('div', { className: 'inv-letterhead' }, [
       el('img', {
-        src: './assets/3m_studio_logo.png',
+        src: STUDIO_LOGO_DATA_URL,
         alt: '3M Car Care Studio',
         className: 'inv-logo-img',
       }),
