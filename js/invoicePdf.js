@@ -1,6 +1,6 @@
-// 1:1 replica A4 Tax Invoice PDF generator matching the uploaded K.K.PUBLICITY / 3M Car Care Studio invoice PDF.
-// All coordinates, font families (Times-Roman / Times-Bold), font sizes (pt), colors (#333333 / #dbdbdb),
-// borders, and logo placement come directly from Laxman_Ohol_Invoice_MH12ZL8197_e71bd374.pdf.
+// 1:1 replica A4 Tax Invoice PDF generator matching the uploaded K.K.Autoshine / 3M Car Care Studio invoice PDFs.
+// Single-page fit for normal invoices (Maruti Pawade style); natural 2-page flow for 4+ items (Aakash Soor style),
+// with zero URLs, headers, or footers.
 import { jsPDF } from 'jspdf';
 import { formatDateIST } from './format.js';
 import { computeGstBreakup } from './models.js';
@@ -34,14 +34,10 @@ export function getInvoicePdfFilename(inv) {
   return `${safeNo}.pdf`;
 }
 
-// Draw a filled gray cell block with crisp 1.5pt white borders matching original PDF seams.
-function drawGrayCells(doc, topY, height, cells) {
+// Draw a single solid, seamless gray highlight bar with no white dividing lines or anti-aliasing seams.
+function drawGrayCells(doc, topY, height) {
   doc.setFillColor(...GRAY_FILL);
-  doc.setDrawColor(...WHITE);
-  doc.setLineWidth(1.5);
-  cells.forEach((cell) => {
-    doc.rect(cell.x, topY, cell.w, height, 'FD');
-  });
+  doc.rect(LEFT, topY, TABLE_W, height + 0.35, 'F');
 }
 
 // Render bold label immediately followed by normal value on the same baseline, optionally centered around cx.
@@ -79,10 +75,10 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   }
 
   function ensureSpace(currentY, neededPt) {
-    if (currentY + neededPt <= PAGE_H - 34) return currentY;
+    if (currentY + neededPt <= PAGE_H - 22) return currentY;
     doc.addPage();
     drawVoidWatermark();
-    return 36;
+    return 40;
   }
 
   drawVoidWatermark();
@@ -98,7 +94,11 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   }
 
   // 2. Centered Firm Letterhead (exact pt baselines from original PDF)
-  const legalName = settings?.legalName || 'K.K.PUBLICITY';
+  const rawLegalName = String(settings?.legalName || '').trim();
+  const legalName =
+    !rawLegalName || rawLegalName.toUpperCase() === 'K.K.PUBLICITY'
+      ? 'K.K.Autoshine'
+      : rawLegalName;
   doc.setFont('times', 'bold');
   doc.setFontSize(12.6);
   doc.setTextColor(...TEXT_COLOR);
@@ -208,22 +208,23 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
     doc.setFont('times', 'normal');
     doc.setFontSize(11.25);
     const descLines = doc.splitTextToSize(String(it.serviceNameSnapshot || ''), 124);
-    const rowH = Math.max(38, descLines.length * 13.5 + 16);
+    // Exact natural pitch from Aakash Soor reference PDF: 32.67pt for 2-line items
+    const rowH = Math.max(24, descLines.length * 12.2 + 8.3);
 
-    if (yTop + rowH > PAGE_H - 120) {
+    if (yTop + rowH > PAGE_H - 135) {
       doc.addPage();
       drawVoidWatermark();
       yTop = drawServiceHeader(36);
     }
 
-    const midY = yTop + rowH / 2 + 3.8;
-    const firstLineY = midY - ((descLines.length - 1) * 13.5) / 2;
+    const midY = yTop + rowH / 2 + 3.5;
+    const firstLineY = midY - ((descLines.length - 1) * 12.2) / 2;
 
     doc.setTextColor(...TEXT_COLOR);
     doc.setFont('times', 'normal');
     doc.setFontSize(11.25);
     descLines.forEach((ln, i) => {
-      doc.text(ln, 38.067, firstLineY + i * 13.5);
+      doc.text(ln, 38.067, firstLineY + i * 12.2);
     });
 
     doc.text(String(it.hsnSac || defaultHsn), svcCells[1].x + svcCells[1].w / 2, midY, { align: 'center' });
@@ -261,14 +262,14 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
       ? Math.round(afterDisc / (1 + taxRateNum / 100))
       : afterDisc);
 
-  yTop += 10;
-  yTop = ensureSpace(yTop, 28);
+  yTop += 4;
+  yTop = ensureSpace(yTop, 22);
   doc.setFont('times', 'bold');
   doc.setFontSize(11.25);
   doc.setTextColor(...TEXT_COLOR);
-  doc.text('Total', 38.067, yTop + 13);
-  doc.text(pdfAmt(inv.subtotal), RIGHT - 4.5, yTop + 13, { align: 'right' });
-  yTop += 26;
+  doc.text('Total', 38.067, yTop + 12);
+  doc.text(pdfAmt(inv.subtotal), RIGHT - 4.5, yTop + 12, { align: 'right' });
+  yTop += 20;
 
   // 5. GST Breakup Table (exact cell widths from original PDF)
   const gst = computeGstBreakup({
@@ -309,7 +310,7 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   // GST data row
   doc.setFont('times', 'normal');
   doc.setFontSize(11.25);
-  const gstMidY = yTop + 16.5;
+  const gstMidY = yTop + 15.2;
   doc.text(pdfAmt(taxableValue), taxCells[0].x + taxCells[0].w / 2, gstMidY, { align: 'center' });
   doc.text(`${gst.cgstRate} %`, taxCells[1].x + taxCells[1].w / 2, gstMidY, { align: 'center' });
   doc.text(pdfAmt(gst.cgstAmount), taxCells[2].x + taxCells[2].w / 2, gstMidY, { align: 'center' });
@@ -318,7 +319,7 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   doc.text(`${gst.igstRate} %`, taxCells[5].x + taxCells[5].w / 2, gstMidY, { align: 'center' });
   doc.text(pdfAmt(gst.igstAmount), taxCells[6].x + taxCells[6].w / 2, gstMidY, { align: 'center' });
   doc.text(pdfAmt(gst.totalTax), RIGHT - 4.5, gstMidY, { align: 'right' });
-  yTop += 25.5;
+  yTop += 24.8;
 
   // 6. Shaded Summary Rows (exact heights & cells from original PDF!)
   const summaryTotalRowCells = [
@@ -359,13 +360,18 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
     yTop += height;
   }
 
+  // Match reference PDFs: clean 4-row summary rounded to whole rupees when sum matches grandTotal exactly.
+  const roundedTaxable = Math.round(taxableValue / 100) * 100;
+  const roundedTax = Math.round((inv.taxAmount || 0) / 100) * 100;
+  const canUseWholeSummary = roundedTaxable + roundedTax === inv.grandTotal;
+
   if (invDisc > 0) {
     drawSummaryRow('Invoice Discount', `-${pdfAmt(invDisc)}`);
   }
   drawSummaryRow('Net Total', pdfAmt(inv.grandTotal), { mergedLeft: true });
-  drawSummaryRow('Total Amount Without Tax', pdfAmt(taxableValue));
-  drawSummaryRow('Total Tax Amount', pdfAmt(inv.taxAmount));
-  if (inv.roundOff) {
+  drawSummaryRow('Total Amount Without Tax', pdfAmt(canUseWholeSummary ? roundedTaxable : taxableValue));
+  drawSummaryRow('Total Tax Amount', pdfAmt(canUseWholeSummary ? roundedTax : inv.taxAmount));
+  if (!canUseWholeSummary && inv.roundOff) {
     drawSummaryRow('Round-off', pdfAmt(inv.roundOff));
   }
   drawSummaryRow('Total Amount Payable', pdfAmt(inv.grandTotal), {
@@ -379,14 +385,14 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
     drawSummaryRow('Balance Due', pdfAmt(inv.balance));
   }
 
-  // 7. Payments Section (exact coordinates & font sizes from original PDF)
-  yTop += 15;
-  yTop = ensureSpace(yTop, 66);
+  // 7. Payments Section (exact coordinates & font sizes from reference PDFs)
+  yTop += 12;
+  yTop = ensureSpace(yTop, 62);
   doc.setFont('times', 'normal');
   doc.setFontSize(10.5);
   doc.setTextColor(...TEXT_COLOR);
-  doc.text('Payments', 43.736, yTop + 10);
-  yTop += 15.5;
+  doc.text('Payments', 43.736, yTop + 9.5);
+  yTop += 13.5;
 
   const payCells = [
     { x: 34.482, w: 131.632, label: 'Payment Option', size: 11.25 },
@@ -409,16 +415,16 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   if (payments.length === 0) {
     doc.setFont('times', 'normal');
     doc.setFontSize(11.25);
-    doc.text('No payments recorded yet.', 37.317, yTop + 22);
-    yTop += 34;
+    doc.text('No payments recorded yet.', 37.317, yTop + 20);
+    yTop += 30;
   } else {
     payments.forEach((p) => {
       doc.setFont('times', 'normal');
       doc.setFontSize(11.25);
       const nameClean = String(inv.customerSnapshot?.name || '').replace(/^(Mr\.|Mrs\.|Ms\.)\s*/i, '').replace(/\.$/, '');
       const nameLines = doc.splitTextToSize(nameClean, 56);
-      const rowH = Math.max(38, nameLines.length * 13.5 + 14);
-      yTop = ensureSpace(yTop, rowH + 10);
+      const rowH = Math.max(24, nameLines.length * 12.5 + 8);
+      yTop = ensureSpace(yTop, rowH + 4);
       const midY = yTop + rowH / 2 + 3.5;
 
       doc.text(String(p.type === 'REFUND' ? `${p.mode} (R)` : p.mode || ''), 37.317, midY);
@@ -435,18 +441,25 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
       );
       doc.text(formatDateIST(p.paidAt), payCells[4].x + payCells[4].w / 2, midY, { align: 'center' });
 
-      const nameFirstY = midY - ((nameLines.length - 1) * 13.5) / 2;
+      const nameFirstY = midY - ((nameLines.length - 1) * 12.5) / 2;
       nameLines.forEach((ln, i) => {
-        doc.text(ln, payCells[5].x + payCells[5].w / 2, nameFirstY + i * 13.5, { align: 'center' });
+        doc.text(ln, payCells[5].x + payCells[5].w / 2, nameFirstY + i * 12.5, { align: 'center' });
       });
 
       yTop += rowH;
     });
   }
 
-  // 8. Signature line (exact wording & placement from original PDF: pdf_y=90.813)
-  yTop = ensureSpace(yTop, 42);
-  const sigY = Math.max(yTop + 28, PAGE_H - 90.813);
+  // 8. Signature line — stays on Page 1 for 1–3 items (Maruti Pawade style),
+  // moves cleanly to Page 2 for 4+ items (Aakash Soor style), with NO URLs/footers.
+  let sigY;
+  if (yTop + 34 <= PAGE_H - 22) {
+    sigY = Math.min(Math.max(yTop + 28, PAGE_H - 90.813), PAGE_H - 36);
+  } else {
+    doc.addPage();
+    drawVoidWatermark();
+    sigY = 61.6;
+  }
   doc.setFont('times', 'normal');
   doc.setFontSize(11.25);
   doc.setTextColor(...TEXT_COLOR);

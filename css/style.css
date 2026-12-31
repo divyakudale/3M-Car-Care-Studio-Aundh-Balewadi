@@ -1214,19 +1214,20 @@ a {
   user-select: none;
 }
 
-/* Official Studio Tax Invoice Format — 1:1 replica of Laxman_Ohol_Invoice_MH12ZL8197_e71bd374.pdf */
+/* Official Studio Tax Invoice Format — matches Maruti Pawade & Aakash Soor reference PDFs */
 .inv-sheet {
   background: #ffffff;
   color: #333333;
   font-family: 'Times New Roman', Times, Georgia, serif;
-  padding: 29.85pt 34.48pt 40pt;
+  padding: 24pt 34.48pt 28pt;
   max-width: 595.28pt;
   margin: 0 auto;
+  box-sizing: border-box;
 }
 
 .inv-letterhead {
   text-align: center;
-  margin-bottom: 14pt;
+  margin-bottom: 10pt;
 }
 
 .inv-logo-img {
@@ -1234,13 +1235,13 @@ a {
   width: 228.66pt;
   height: 45pt;
   object-fit: contain;
-  margin: 0 auto 10pt;
+  margin: 0 auto 8pt;
 }
 
 .inv-firm-name {
   font-size: 12.6pt;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.2;
   color: #333333;
   margin-bottom: 2pt;
 }
@@ -1248,15 +1249,15 @@ a {
 .inv-studio-addr {
   font-size: 9.03pt;
   font-weight: 400;
-  line-height: 1.22;
+  line-height: 1.2;
   color: #333333;
   max-width: 505pt;
-  margin: 0 auto 4pt;
+  margin: 0 auto 3.5pt;
 }
 
 .inv-studio-line {
   font-size: 10.5pt;
-  line-height: 1.3;
+  line-height: 1.28;
   color: #333333;
 }
 
@@ -1269,13 +1270,13 @@ a {
   font-size: 11.25pt;
   font-weight: 700;
   letter-spacing: 0.01em;
-  margin: 15pt 0 13pt;
+  margin: 12pt 0 10pt;
   color: #333333;
 }
 
 .inv-doc-meta {
   font-size: 10.5pt;
-  line-height: 1.3;
+  line-height: 1.28;
   color: #333333;
 }
 
@@ -1288,9 +1289,9 @@ a {
   display: grid;
   grid-template-columns: 1fr 157pt;
   gap: 12pt;
-  margin: 14pt 0 8pt;
+  margin: 11pt 0 6pt;
   font-size: 10.5pt;
-  line-height: 1.82;
+  line-height: 1.68;
   color: #333333;
 }
 
@@ -1307,7 +1308,7 @@ a {
   text-align: center;
   font-size: 10.5pt;
   font-weight: 700;
-  margin: 4pt 0 2pt;
+  margin: 2pt 0 2pt;
   color: #333333;
 }
 
@@ -1325,21 +1326,38 @@ a {
   color: #333333;
 }
 
+.inv-table thead {
+  background: #dbdbdb;
+}
+
 .inv-table thead th {
   background: #dbdbdb;
   color: #333333;
   font-weight: 700;
   font-size: 11.25pt;
-  padding: 5pt 4pt;
-  border: 1.5pt solid #ffffff;
+  height: 24.84pt;
+  padding: 0 3pt;
+  border: none;
   vertical-align: middle;
-  line-height: 1.2;
+  line-height: 1.12;
+  box-sizing: border-box;
+}
+
+.inv-table.is-gst thead th {
+  height: 32.67pt;
+  padding: 0 2pt;
+}
+
+.inv-table.is-payments thead th {
+  height: 24.84pt;
+  padding: 0 3pt;
 }
 
 .inv-table tbody td {
-  padding: 10pt 4pt;
+  padding: 5pt 3pt;
   vertical-align: middle;
   border: none;
+  line-height: 1.18;
   word-wrap: break-word;
 }
 
@@ -1347,15 +1365,24 @@ a {
   background: #ffffff;
   font-weight: 700;
   font-size: 11.25pt;
-  padding: 6pt 4pt 10pt;
+  padding: 5pt 4pt 7pt;
+  line-height: 1.15;
+}
+
+.inv-table tbody tr.inv-total-gray {
+  background: #dbdbdb;
 }
 
 .inv-table tbody tr.inv-total-gray td {
   background: #dbdbdb;
-  border: 1.5pt solid #ffffff;
+  border: none;
   font-weight: 700;
   font-size: 11.25pt;
-  padding: 4pt 5pt;
+  height: 19.17pt;
+  padding: 0 4pt;
+  line-height: 1.1;
+  vertical-align: middle;
+  box-sizing: border-box;
 }
 
 .inv-table .is-qty-decimal {
@@ -1373,20 +1400,29 @@ a {
 .inv-summary {
   width: 100%;
   border-collapse: collapse;
-  margin: 5pt 0 12pt;
+  margin: 5.67pt 0 10pt;
   font-size: 11.25pt;
   color: #333333;
 }
 
-.inv-summary td {
-  padding: 3.5pt 5pt;
+.inv-summary tbody {
   background: #dbdbdb;
-  border: 1.5pt solid #ffffff;
+}
+
+.inv-summary td {
+  height: 19.17pt;
+  padding: 0 4pt;
+  background: #dbdbdb;
+  border: none;
   font-weight: 700;
+  line-height: 1.1;
+  vertical-align: middle;
+  box-sizing: border-box;
 }
 
 .inv-summary tr.is-payable td {
-  padding: 5pt;
+  height: 21.87pt;
+  padding: 0 4pt;
 }
 
 .inv-summary tr.is-payable td.is-label {
@@ -1402,13 +1438,13 @@ a {
 .inv-payments-title {
   font-size: 10.5pt;
   font-weight: 400;
-  margin: 10pt 0 2pt 8pt;
+  margin: 8pt 0 2pt 8pt;
   color: #333333;
 }
 
 .inv-signatures {
   text-align: center;
-  margin-top: 34pt;
+  margin-top: 28pt;
   font-size: 11.25pt;
   color: #333333;
   white-space: pre-wrap;

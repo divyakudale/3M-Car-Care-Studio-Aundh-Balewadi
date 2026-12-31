@@ -50,7 +50,7 @@ export { OFFICIAL_SERVICES_CATALOG as SEED_SERVICES, OFFICIAL_PRICE_LIST_VERSION
 // Spec §2.2, §4.8, §8.7 + Uploaded Tax Invoice PDF: Default settings record.
 export const DEFAULT_SETTINGS = {
   id: 1,
-  legalName: 'K.K.PUBLICITY',
+  legalName: 'K.K.Autoshine',
   businessName: '3M CAR CARE STUDIO',
   address: '3M Car care Studio Aundh-Balewadi, Sr.No 157/158 Kalamkar Corner, near Jupiter Hospital, Opposite Rutupurna Society, Baner, Pune 411045, PUNE - 411045',
   phone: '9090381999, 7066771999',

@@ -25,7 +25,7 @@ export async function renderSettings(container) {
   const currentCounters = settings.counters?.[fyCode] || { invoice: 0, job: 0 };
 
   // 1. Business & Tax Settings
-  const legalNameIn = el('input', { type: 'text', className: 'form-input', value: settings.legalName || '', placeholder: 'e.g. K.K.PUBLICITY' });
+  const legalNameIn = el('input', { type: 'text', className: 'form-input', value: settings.legalName || '', placeholder: 'e.g. K.K.Autoshine' });
   const businessNameIn = el('input', { type: 'text', className: 'form-input', value: settings.businessName || '' });
   const addressIn = el('input', { type: 'text', className: 'form-input', value: settings.address || '' });
   const phoneIn = el('input', { type: 'text', className: 'form-input mono', value: settings.phone || '' });

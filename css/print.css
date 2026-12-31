@@ -1,7 +1,7 @@
 /* Print Stylesheet — Crisp A4 Layout for Job Cards and Invoices */
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 0;
 }
 
 .sidebar,
@@ -20,6 +20,7 @@ body {
   color: #000000 !important;
   margin: 0 !important;
   padding: 0 !important;
+  width: 100% !important;
 }
 
 .app-shell,
@@ -40,9 +41,10 @@ body {
 
 .print-sheet {
   border: none !important;
-  padding: 0 !important;
+  padding: 12mm !important;
   box-shadow: none !important;
   background: #ffffff !important;
+  box-sizing: border-box !important;
 }
 
 .print-header,
@@ -69,30 +71,44 @@ body {
 .status-tag,
 .void-watermark,
 .inv-logo-img,
+.inv-table thead,
 .inv-table thead th,
 .inv-table tbody tr.inv-total-row td,
+.inv-table tbody tr.inv-total-gray,
 .inv-table tbody tr.inv-total-gray td,
+.inv-summary tbody,
 .inv-summary td {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
 .inv-sheet {
-  padding: 0 !important;
+  width: 100% !important;
+  max-width: 210mm !important;
+  margin: 0 auto !important;
+  padding: 24pt 34.48pt 20pt !important;
   border: none !important;
   box-shadow: none !important;
+  box-sizing: border-box !important;
 }
 
 .inv-table-wrap {
   overflow: visible !important;
 }
 
+.inv-table tr,
+.inv-summary tr,
 .inv-signatures,
 .inv-summary,
 .inv-meta-grid,
 .inv-letterhead {
   break-inside: avoid;
   page-break-inside: avoid;
+}
+
+.inv-payments-title {
+  break-after: avoid;
+  page-break-after: avoid;
 }
 
 .totals-box {

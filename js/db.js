@@ -204,7 +204,9 @@ async function ensureSeedData() {
   } else {
     // Gently backfill real studio letterhead fields when missing or still using initial placeholders.
     const patch = {};
-    if (!existingSettings.legalName) patch.legalName = DEFAULT_SETTINGS.legalName;
+    if (!existingSettings.legalName || existingSettings.legalName.trim().toUpperCase() === 'K.K.PUBLICITY') {
+      patch.legalName = DEFAULT_SETTINGS.legalName;
+    }
     if (!existingSettings.businessName || existingSettings.businessName === '3M CAR CARE STUDIO AUNDH-BALEWADI') {
       patch.businessName = DEFAULT_SETTINGS.businessName;
     }

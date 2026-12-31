@@ -1567,7 +1567,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     ])
   );
 
-  // Printable A4 Tax Invoice (matches K.K.PUBLICITY / 3M Car Care Studio official PDF format)
+  // Printable A4 Tax Invoice (matches K.K.Autoshine / 3M Car Care Studio official PDF format)
   const fmtPlain = (paise) => (Math.round(Number(paise || 0)) / 100).toFixed(2);
   const defaultHsn = settings?.defaultHsnSac || '998729';
   const taxRateNum = inv.taxMode === 'NONE' ? 0 : Number(inv.taxRate || 0);
@@ -1586,7 +1586,11 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     studioStateCode: settings?.stateCode || '27',
     customerGstNo: inv.customerSnapshot?.gstNo || '',
   });
-  const legalName = settings?.legalName || 'K.K.PUBLICITY';
+  const rawLegalName = String(settings?.legalName || '').trim();
+  const legalName =
+    !rawLegalName || rawLegalName.toUpperCase() === 'K.K.PUBLICITY'
+      ? 'K.K.Autoshine'
+      : rawLegalName;
   const studioAddr =
     settings?.address ||
     '3M Car care Studio Aundh-Balewadi, Sr.No 157/158 Kalamkar Corner, near Jupiter Hospital, Opposite Rutupurna Society, Baner, Pune 411045, PUNE - 411045';
@@ -1635,7 +1639,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     // 3. SERVICE / TREATMENT Table (exact PDF column widths)
     el('div', { className: 'inv-section-heading', text: 'SERVICE / TREATMENT' }),
     el('div', { className: 'inv-table-wrap' }, [
-      el('table', { className: 'inv-table' }, [
+      el('table', { className: 'inv-table is-service' }, [
         el('colgroup', {}, [
           el('col', { style: 'width: 25.01%;' }),
           el('col', { style: 'width: 12.86%;' }),
@@ -1685,7 +1689,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
 
     // 4. GST Breakup Table (exact PDF column widths)
     el('div', { className: 'inv-table-wrap' }, [
-      el('table', { className: 'inv-table' }, [
+      el('table', { className: 'inv-table is-gst' }, [
         el('colgroup', {}, [
           el('col', { style: 'width: 10.55%;' }),
           el('col', { style: 'width: 7.88%;' }),
@@ -1727,37 +1731,41 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       ]),
     ]),
 
-    // 5. Shaded Summary Rows
-    el('table', { className: 'inv-summary' }, [
-      el('tbody', {}, [
-        invDisc > 0
-          ? el('tr', {}, [
-              el('td', { className: 'text-left', text: 'Invoice Discount' }),
-              el('td', { className: 'text-right', text: `-${fmtPlain(invDisc)}` }),
-            ])
-          : null,
-        el('tr', {}, [
-          el('td', { className: 'text-left', text: 'Net Total' }),
-          el('td', { className: 'text-right', text: fmtPlain(inv.grandTotal) }),
-        ]),
-        el('tr', {}, [
-          el('td', { className: 'text-left', text: 'Total Amount Without Tax' }),
-          el('td', { className: 'text-right', text: fmtPlain(computedTaxable) }),
-        ]),
-        el('tr', {}, [
-          el('td', { className: 'text-left', text: 'Total Tax Amount' }),
-          el('td', { className: 'text-right', text: fmtPlain(inv.taxAmount) }),
-        ]),
-        inv.roundOff
-          ? el('tr', {}, [
-              el('td', { className: 'text-left', text: 'Round-off' }),
-              el('td', { className: 'text-right', text: fmtPlain(inv.roundOff) }),
-            ])
-          : null,
-        el('tr', { className: 'is-payable' }, [
-          el('td', { className: 'text-left is-label', text: 'Total Amount Payable' }),
-          el('td', { className: 'text-right', text: fmtPlain(inv.grandTotal) }),
-        ]),
+    // 5. Shaded Summary Rows (clean 4-row whole-rupee match to reference PDFs)
+    (() => {
+      const roundedTaxable = Math.round(computedTaxable / 100) * 100;
+      const roundedTax = Math.round((inv.taxAmount || 0) / 100) * 100;
+      const canUseWholeSummary = roundedTaxable + roundedTax === inv.grandTotal;
+      return el('table', { className: 'inv-summary' }, [
+        el('tbody', {}, [
+          invDisc > 0
+            ? el('tr', {}, [
+                el('td', { className: 'text-left', text: 'Invoice Discount' }),
+                el('td', { className: 'text-right', text: `-${fmtPlain(invDisc)}` }),
+              ])
+            : null,
+          el('tr', {}, [
+            el('td', { className: 'text-left', text: 'Net Total' }),
+            el('td', { className: 'text-right', text: fmtPlain(inv.grandTotal) }),
+          ]),
+          el('tr', {}, [
+            el('td', { className: 'text-left', text: 'Total Amount Without Tax' }),
+            el('td', { className: 'text-right', text: fmtPlain(canUseWholeSummary ? roundedTaxable : computedTaxable) }),
+          ]),
+          el('tr', {}, [
+            el('td', { className: 'text-left', text: 'Total Tax Amount' }),
+            el('td', { className: 'text-right', text: fmtPlain(canUseWholeSummary ? roundedTax : inv.taxAmount) }),
+          ]),
+          !canUseWholeSummary && inv.roundOff
+            ? el('tr', {}, [
+                el('td', { className: 'text-left', text: 'Round-off' }),
+                el('td', { className: 'text-right', text: fmtPlain(inv.roundOff) }),
+              ])
+            : null,
+          el('tr', { className: 'is-payable' }, [
+            el('td', { className: 'text-left is-label', text: 'Total Amount Payable' }),
+            el('td', { className: 'text-right', text: fmtPlain(inv.grandTotal) }),
+          ]),
         (inv.paidAmount || 0) > 0 && (inv.balance || 0) > 0
           ? el('tr', { className: 'is-subtle' }, [
               el('td', { className: 'text-left', text: 'Amount Paid' }),
@@ -1771,12 +1779,13 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
             ])
           : null,
       ]),
-    ]),
+    ]);
+    })(),
 
     // 6. Payments Table (exact PDF column widths)
     el('div', { className: 'inv-payments-title', text: 'Payments' }),
     el('div', { className: 'inv-table-wrap' }, [
-      el('table', { className: 'inv-table' }, [
+      el('table', { className: 'inv-table is-payments' }, [
         el('colgroup', {}, [
           el('col', { style: 'width: 25.01%;' }),
           el('col', { style: 'width: 12.86%;' }),
