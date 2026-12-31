@@ -202,14 +202,27 @@ export async function renderSettings(container) {
     const nextJob = Number(nextJobIn.value);
 
     await withSubmitLock(saveNumberingBtn, async () => {
-      const latest = await db.get('settings', 1);
+      const [latest, allInvoices, allJobs] = await Promise.all([
+        db.get('settings', 1),
+        db.getAll('invoices'),
+        db.getAll('jobs'),
+      ]);
       const latestFy = latest.counters?.[fyCode] || { invoice: 0, job: 0 };
-      if (!Number.isInteger(nextInv) || nextInv < latestFy.invoice + 1) {
-        toast(`Next invoice number must be at least ${latestFy.invoice + 1}.`, 'error');
+      const maxUsedInv = Math.max(
+        Number(latestFy.invoice || 0),
+        ...allInvoices.map((i) => db.extractDocSeq(i.invoiceNo))
+      );
+      const maxUsedJob = Math.max(
+        Number(latestFy.job || 0),
+        ...allJobs.map((j) => db.extractDocSeq(j.jobNo)),
+        ...allInvoices.map((i) => db.extractDocSeq(i.jobNoSnapshot))
+      );
+      if (!Number.isInteger(nextInv) || nextInv < maxUsedInv + 1) {
+        toast(`Next invoice number must be at least ${maxUsedInv + 1} (previous numbers are permanently retired).`, 'error');
         return;
       }
-      if (!Number.isInteger(nextJob) || nextJob < latestFy.job + 1) {
-        toast(`Next job number must be at least ${latestFy.job + 1}.`, 'error');
+      if (!Number.isInteger(nextJob) || nextJob < maxUsedJob + 1) {
+        toast(`Next job number must be at least ${maxUsedJob + 1} (previous numbers are permanently retired).`, 'error');
         return;
       }
       const nextCounters = {

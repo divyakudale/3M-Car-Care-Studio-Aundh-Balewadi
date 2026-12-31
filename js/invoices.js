@@ -370,28 +370,79 @@ export async function deleteInvoiceRecord(inv, onDone = null) {
     return false;
   }
 
+  const jobLabel = toPlainDocNumber(inv.jobNoSnapshot);
+  const msg = jobLabel
+    ? `This marks invoice ${inv.invoiceNo} as VOID and retires linked job ${jobLabel}. Neither invoice number ${inv.invoiceNo} nor job number ${jobLabel} can ever be used again.`
+    : `This marks ${inv.invoiceNo} as VOID so it is excluded from sales and active invoices. The invoice number stays permanently reserved and cannot be used again.`;
+
   const ok = await confirmDialog({
     title: `Delete / Void Invoice ${inv.invoiceNo}?`,
-    message: `This marks ${inv.invoiceNo} as VOID so it is excluded from sales and active invoices. The invoice number stays permanently reserved for audit.`,
+    message: msg,
     confirmLabel: 'Delete / Void',
     danger: true,
   });
   if (!ok) return false;
 
   try {
-    await db.update(
-      'invoices',
-      {
-        ...inv,
+    const role = getRoleLabel().toUpperCase();
+    const now = new Date().toISOString();
+    await db.runTransaction(['invoices', 'jobs', 'auditLog'], 'readwrite', async (tx, req) => {
+      const invStore = tx.objectStore('invoices');
+      const currentInv = await req(invStore.get(inv.id));
+      if (!currentInv) throw new Error('Invoice not found.');
+      if (inv.updatedAt && currentInv.updatedAt && currentInv.updatedAt !== inv.updatedAt) {
+        throw new Error('CONFLICT_UPDATED');
+      }
+      const nextInv = {
+        ...currentInv,
         paymentStatus: 'VOID',
-        voidReason: inv.voidReason || 'Deleted/voided by user',
-        voidedAt: new Date().toISOString(),
+        voidReason: currentInv.voidReason || 'Deleted/voided by user',
+        voidedAt: now,
         isDeleted: true,
-      },
-      getRoleLabel().toUpperCase(),
-      inv.updatedAt
+        updatedAt: now,
+      };
+      await req(invStore.put(nextInv));
+      tx.objectStore('auditLog').add({
+        entity: 'invoices',
+        entityId: inv.id,
+        action: 'UPDATE',
+        oldValue: currentInv,
+        newValue: nextInv,
+        by: role,
+        at: now,
+      });
+
+      if (currentInv.jobId) {
+        const jobStore = tx.objectStore('jobs');
+        const linkedJob = await req(jobStore.get(currentInv.jobId));
+        if (linkedJob && !linkedJob.isDeleted) {
+          const nextJob = {
+            ...linkedJob,
+            status: 'CANCELLED',
+            cancelReason: linkedJob.cancelReason || `Linked invoice ${currentInv.invoiceNo} deleted/voided`,
+            isDeleted: true,
+            deletedAt: now,
+            updatedAt: now,
+          };
+          await req(jobStore.put(nextJob));
+          tx.objectStore('auditLog').add({
+            entity: 'jobs',
+            entityId: linkedJob.id,
+            action: 'UPDATE',
+            oldValue: linkedJob,
+            newValue: nextJob,
+            by: role,
+            at: now,
+          });
+        }
+      }
+    });
+    toast(
+      jobLabel
+        ? `Invoice ${inv.invoiceNo} voided and job ${jobLabel} retired. Neither number can be reused.`
+        : `Invoice ${inv.invoiceNo} deleted (marked VOID). Number permanently retired.`,
+      'success'
     );
-    toast(`Invoice ${inv.invoiceNo} deleted (marked VOID).`, 'success');
     if (onDone) await onDone();
     return true;
   } catch (err) {
@@ -1863,7 +1914,62 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
           const fyCode = getFinancialYearCode(invDateIn.value);
           const now = new Date().toISOString();
           const created = await db.runTransaction(['invoices', 'jobs', 'settings', 'auditLog'], 'readwrite', async (tx, req) => {
+            const allInvoices = await req(tx.objectStore('invoices').getAll());
+            const allJobs = await req(tx.objectStore('jobs').getAll());
+
+            if (sourceJob) {
+              const prevJobInv = allInvoices.find(
+                (i) => i.jobId === sourceJob.id && (i.isDeleted || i.paymentStatus === 'VOID')
+              );
+              if (prevJobInv) {
+                throw new Error(
+                  `Job ${toPlainDocNumber(sourceJob.jobNo)} is linked to voided invoice ${toPlainDocNumber(prevJobInv.invoiceNo)}. Its number is retired — create a new job instead.`
+                );
+              }
+            }
+
+            if (enteredInvNo) {
+              const normInv = db.normalizeDocNoForCheck(enteredInvNo);
+              const invClash = allInvoices.find(
+                (i) => db.normalizeDocNoForCheck(i.invoiceNo) === normInv
+              );
+              if (invClash) {
+                const stateNote = invClash.isDeleted || invClash.paymentStatus === 'VOID' ? ' (deleted/voided)' : '';
+                throw new Error(
+                  `Invoice number "${enteredInvNo}" was already used${stateNote} and cannot be reused.`
+                );
+              }
+            }
+
+            if (jobNoSnapshot) {
+              const normJob = db.normalizeDocNoForCheck(jobNoSnapshot);
+              const sourceJobNorm = sourceJob ? db.normalizeDocNoForCheck(sourceJob.jobNo) : '';
+              const invJobClash = allInvoices.find(
+                (i) => db.normalizeDocNoForCheck(i.jobNoSnapshot) === normJob
+              );
+              const jobRecClash = allJobs.find(
+                (j) =>
+                  db.normalizeDocNoForCheck(j.jobNo) === normJob &&
+                  (!sourceJob || j.id !== sourceJob.id)
+              );
+              if (invJobClash || (jobRecClash && normJob !== sourceJobNorm)) {
+                const isRetired =
+                  (invJobClash && (invJobClash.isDeleted || invJobClash.paymentStatus === 'VOID')) ||
+                  (jobRecClash && (jobRecClash.isDeleted || jobRecClash.status === 'CANCELLED'));
+                throw new Error(
+                  `Job number "${jobNoSnapshot}" was already used${isRetired ? ' (deleted/voided)' : ''} and cannot be reused.`
+                );
+              }
+            }
+
             const invoiceNo = enteredInvNo || (await db.nextDocNumberInTx(tx, 'invoice', fyCode));
+            if (enteredInvNo) {
+              await db.bumpCounterInTx(tx, 'invoice', fyCode, db.extractDocSeq(enteredInvNo));
+            }
+            if (jobNoSnapshot) {
+              await db.bumpCounterInTx(tx, 'job', fyCode, db.extractDocSeq(jobNoSnapshot));
+            }
+
             const payload = {
               invoiceNo,
               jobId: sourceJob?.id || null,

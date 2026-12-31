@@ -394,7 +394,72 @@ export async function remove(storeName, id, actorRole = 'ADMIN') {
   await txDone(tx);
 }
 
+function extractDocSeq(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return 0;
+  if (/^\d+$/.test(str)) return Number(str);
+  const tailMatch = str.match(/-0*(\d+)$/);
+  return tailMatch ? Number(tailMatch[1]) : 0;
+}
+
+export function normalizeDocNoForCheck(raw) {
+  const str = String(raw || '').trim().toUpperCase();
+  if (!str) return '';
+  const legacyMatch = str.match(/^(?:INV|JOB)-\d{4}-0*(\d+)$/i);
+  if (legacyMatch) return legacyMatch[1];
+  if (/^0*\d+$/.test(str)) return String(Number(str));
+  return str;
+}
+
+async function getMaxUsedDocSeqInTx(tx, type) {
+  let maxSeq = 0;
+  if (type === 'invoice' && tx.objectStoreNames.contains('invoices')) {
+    const allInvoices = await reqToPromise(tx.objectStore('invoices').getAll());
+    for (const inv of allInvoices) {
+      const n = extractDocSeq(inv.invoiceNo);
+      if (n > maxSeq) maxSeq = n;
+    }
+  } else if (type === 'job') {
+    if (tx.objectStoreNames.contains('jobs')) {
+      const allJobs = await reqToPromise(tx.objectStore('jobs').getAll());
+      for (const job of allJobs) {
+        const n = extractDocSeq(job.jobNo);
+        if (n > maxSeq) maxSeq = n;
+      }
+    }
+    if (tx.objectStoreNames.contains('invoices')) {
+      const allInvoices = await reqToPromise(tx.objectStore('invoices').getAll());
+      for (const inv of allInvoices) {
+        const n = extractDocSeq(inv.jobNoSnapshot);
+        if (n > maxSeq) maxSeq = n;
+      }
+    }
+  }
+  return maxSeq;
+}
+
+export async function bumpCounterInTx(tx, type, fyCode, seqValue) {
+  const seq = Number(seqValue || 0);
+  if (!Number.isInteger(seq) || seq <= 0) return;
+  const settingsStore = tx.objectStore('settings');
+  const settings = await reqToPromise(settingsStore.get(1));
+  const counters = { ...(settings.counters || {}) };
+  const fyCounters = { ...(counters[fyCode] || { invoice: 0, job: 0 }) };
+  if (seq > Number(fyCounters[type] || 0)) {
+    fyCounters[type] = seq;
+    counters[fyCode] = fyCounters;
+    await reqToPromise(
+      settingsStore.put({
+        ...settings,
+        counters,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  }
+}
+
 // Spec §7: Atomically increment counter inside the SAME transaction that saves the record.
+// Also scans all active & deleted/voided records so retired numbers are never reused.
 export async function nextDocNumberInTx(tx, type, fyCode) {
   const settingsStore = tx.objectStore('settings');
   const settings = await reqToPromise(settingsStore.get(1));
@@ -404,7 +469,8 @@ export async function nextDocNumberInTx(tx, type, fyCode) {
     type === 'invoice' ? settings.invoicePrefix ?? '' : settings.jobPrefix ?? ''
   ).trim();
   const minPrev = type === 'invoice' ? DEFAULT_INVOICE_START - 1 : DEFAULT_JOB_START - 1;
-  const nextSeq = Math.max(Number(fyCounters[type] || 0), minPrev) + 1;
+  const maxUsedSeq = await getMaxUsedDocSeqInTx(tx, type);
+  const nextSeq = Math.max(Number(fyCounters[type] || 0), minPrev, maxUsedSeq) + 1;
   fyCounters[type] = nextSeq;
   counters[fyCode] = fyCounters;
   await reqToPromise(
@@ -418,6 +484,8 @@ export async function nextDocNumberInTx(tx, type, fyCode) {
   const padded = String(nextSeq).padStart(4, '0');
   return `${prefix}-${fyCode}-${padded}`;
 }
+
+export { extractDocSeq };
 
 export async function runTransaction(storeNames, mode, callback) {
   const db = dbInstance || (await openDatabase());

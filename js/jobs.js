@@ -587,7 +587,7 @@ export async function renderNewJobForm(container, query = {}) {
         const fyCode = getFinancialYearCode(jobDateIn.value);
         const now = new Date().toISOString();
         const role = getRoleLabel().toUpperCase();
-        const created = await db.runTransaction(['jobs', 'settings', 'auditLog'], 'readwrite', async (tx, req) => {
+        const created = await db.runTransaction(['jobs', 'invoices', 'settings', 'auditLog'], 'readwrite', async (tx, req) => {
           const jobNo = await db.nextDocNumberInTx(tx, 'job', fyCode);
           const payload = {
             jobNo,
@@ -737,8 +737,10 @@ export async function renderJobDetail(container, jobId, query = {}) {
   ]);
 
   const activeInvoice = invoices.find((i) => !i.isDeleted && i.paymentStatus !== 'VOID') || null;
+  const voidedInvoice = invoices.find((i) => i.isDeleted || i.paymentStatus === 'VOID') || null;
+  const isRetiredByVoid = !activeInvoice && Boolean(voidedInvoice);
   const subtotal = items.reduce((s, it) => s + (it.amount || 0), 0);
-  const editable = job.status === 'OPEN' || job.status === 'WIP';
+  const editable = !isRetiredByVoid && (job.status === 'OPEN' || job.status === 'WIP');
 
   async function changeStatus(targetStatus) {
     const check = canMoveJobStatus(job.status, targetStatus, {
@@ -819,10 +821,10 @@ export async function renderJobDetail(container, jobId, query = {}) {
       el('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
         editable ? el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Edit Details', onClick: openEditJobMetaModal }) : null,
         el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Print Job Card', onClick: () => window.print() }),
-        job.status === 'OPEN'
+        job.status === 'OPEN' && !isRetiredByVoid
           ? el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Start Work', onClick: () => changeStatus('WIP') })
           : null,
-        job.status === 'OPEN' || job.status === 'WIP'
+        (job.status === 'OPEN' || job.status === 'WIP') && !isRetiredByVoid
           ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', text: 'Mark Complete', onClick: () => changeStatus('COMPLETE') })
           : null,
         activeInvoice
@@ -834,18 +836,37 @@ export async function renderJobDetail(container, jobId, query = {}) {
                 window.location.hash = `#/invoices/${activeInvoice.id}`;
               },
             })
-          : el('button', {
+          : isRetiredByVoid
+            ? el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: '+ New Job',
+                onClick: () => {
+                  window.location.hash = `#/jobs/new?customerId=${job.customerId}${job.vehicleId ? `&vehicleId=${job.vehicleId}` : ''}`;
+                },
+              })
+            : el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: 'Create Invoice →',
+                onClick: () => {
+                  window.location.hash = `#/invoices/new?jobId=${job.id}`;
+                },
+              }),
+        isRetiredByVoid && voidedInvoice
+          ? el('button', {
               type: 'button',
-              className: 'btn btn-primary btn-sm',
-              text: 'Create Invoice →',
+              className: 'btn btn-secondary btn-sm',
+              text: `Voided ${voidedInvoice.invoiceNo}`,
               onClick: () => {
-                window.location.hash = `#/invoices/new?jobId=${job.id}`;
+                window.location.hash = `#/invoices/${voidedInvoice.id}`;
               },
-            }),
-        job.status === 'COMPLETE' && isAdmin() && !activeInvoice
+            })
+          : null,
+        job.status === 'COMPLETE' && isAdmin() && !activeInvoice && !isRetiredByVoid
           ? el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Reopen', onClick: () => changeStatus('WIP') })
           : null,
-        !activeInvoice
+        !activeInvoice && !job.isDeleted
           ? el('button', {
               type: 'button',
               className: 'btn btn-danger btn-sm',
@@ -859,6 +880,17 @@ export async function renderJobDetail(container, jobId, query = {}) {
       ]),
     ])
   );
+
+  if (isRetiredByVoid && voidedInvoice) {
+    container.appendChild(
+      el('div', { className: 'dup-alert-strip no-print' }, [
+        el('span', { className: 'dup-alert-icon', 'aria-hidden': 'true', text: '!' }),
+        el('div', {
+          text: `Invoice ${voidedInvoice.invoiceNo} linked to this job was deleted/voided. Both invoice number ${voidedInvoice.invoiceNo} and job number ${job.jobNo} are permanently retired and cannot be reused. Click "+ New Job" to create a fresh job and invoice.`,
+        }),
+      ])
+    );
+  }
 
   // Printable Job Card surface
   const card = el('div', { className: 'print-sheet surface-card' }, [
