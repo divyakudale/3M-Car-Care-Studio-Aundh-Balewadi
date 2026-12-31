@@ -1,5 +1,12 @@
 // IndexedDB wrapper for Studio Billing (Spec §3, §4, §11).
-import { DEFAULT_SETTINGS, SEED_SERVICES, OFFICIAL_PRICE_LIST_VERSION } from './models.js';
+import {
+  DEFAULT_INVOICE_START,
+  DEFAULT_JOB_START,
+  DEFAULT_SETTINGS,
+  OFFICIAL_PRICE_LIST_VERSION,
+  SEED_SERVICES,
+  getFinancialYearCode,
+} from './models.js';
 
 const DB_NAME = 'studio_billing_db';
 const DB_VERSION = 1;
@@ -230,6 +237,18 @@ async function ensureSeedData() {
       if ((existingSettings.jobPrefix || 'JOB') === 'JOB') patch.jobPrefix = '';
       patch.numberingStyle = 'PLAIN';
     }
+    const fyCode = getFinancialYearCode(now);
+    const curCounters = { ...(existingSettings.counters || {}) };
+    const curFy = { ...(curCounters[fyCode] || { invoice: 0, job: 0 }) };
+    const minPrevInv = DEFAULT_INVOICE_START - 1;
+    const minPrevJob = DEFAULT_JOB_START - 1;
+    if (Number(curFy.invoice || 0) < minPrevInv || Number(curFy.job || 0) < minPrevJob) {
+      curCounters[fyCode] = {
+        invoice: Math.max(Number(curFy.invoice || 0), minPrevInv),
+        job: Math.max(Number(curFy.job || 0), minPrevJob),
+      };
+      patch.counters = curCounters;
+    }
 
     if (Object.keys(patch).length > 0) {
       const tx = dbInstance.transaction(['settings'], 'readwrite');
@@ -384,7 +403,8 @@ export async function nextDocNumberInTx(tx, type, fyCode) {
   const prefix = String(
     type === 'invoice' ? settings.invoicePrefix ?? '' : settings.jobPrefix ?? ''
   ).trim();
-  const nextSeq = Number(fyCounters[type] || 0) + 1;
+  const minPrev = type === 'invoice' ? DEFAULT_INVOICE_START - 1 : DEFAULT_JOB_START - 1;
+  const nextSeq = Math.max(Number(fyCounters[type] || 0), minPrev) + 1;
   fyCounters[type] = nextSeq;
   counters[fyCode] = fyCounters;
   await reqToPromise(

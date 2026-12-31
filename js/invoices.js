@@ -699,13 +699,13 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
   const invNoIn = el('input', {
     type: 'text',
     className: 'form-input mono',
-    placeholder: 'Auto (e.g. 3791)',
+    placeholder: 'Auto (e.g. 2020)',
     value: existingInv ? toPlainDocNumber(existingInv.invoiceNo) : '',
   });
   const jobNoIn = el('input', {
     type: 'text',
     className: 'form-input mono',
-    placeholder: 'e.g. 4399',
+    placeholder: 'e.g. 1611',
     value: existingInv
       ? toPlainDocNumber(existingInv.jobNoSnapshot)
       : sourceJob

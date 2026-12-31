@@ -1,7 +1,7 @@
 // Admin-only Settings screen (Spec §8.9, §12).
 import * as db from './db.js';
 import { hashPin, isAdmin } from './auth.js';
-import { TAX_MODES, getFinancialYearCode, isValidPin } from './models.js';
+import { DEFAULT_INVOICE_START, DEFAULT_JOB_START, TAX_MODES, getFinancialYearCode, isValidPin } from './models.js';
 import { el, clearNode, toast, withSubmitLock } from './ui.js';
 
 export async function renderSettings(container) {
@@ -22,7 +22,11 @@ export async function renderSettings(container) {
 
   const settings = await db.get('settings', 1);
   const fyCode = getFinancialYearCode();
-  const currentCounters = settings.counters?.[fyCode] || { invoice: 0, job: 0 };
+  const rawCounters = settings.counters?.[fyCode] || { invoice: 0, job: 0 };
+  const currentCounters = {
+    invoice: Math.max(Number(rawCounters.invoice || 0), DEFAULT_INVOICE_START - 1),
+    job: Math.max(Number(rawCounters.job || 0), DEFAULT_JOB_START - 1),
+  };
 
   // 1. Business & Tax Settings
   const legalNameIn = el('input', { type: 'text', className: 'form-input', value: settings.legalName || '', placeholder: 'e.g. K.K.AUTOSHINE' });
@@ -155,8 +159,8 @@ export async function renderSettings(container) {
   );
 
   // 2. Document Numbering (Spec §8.9: counters can only go up)
-  const invPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.invoicePrefix ?? '', maxLength: '8', placeholder: 'Blank = plain (e.g. 3791)' });
-  const jobPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.jobPrefix ?? '', maxLength: '8', placeholder: 'Blank = plain (e.g. 4399)' });
+  const invPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.invoicePrefix ?? '', maxLength: '8', placeholder: `Blank = plain (e.g. ${DEFAULT_INVOICE_START})` });
+  const jobPrefixIn = el('input', { type: 'text', className: 'form-input mono', value: settings.jobPrefix ?? '', maxLength: '8', placeholder: `Blank = plain (e.g. ${DEFAULT_JOB_START})` });
   const nextInvIn = el('input', {
     type: 'number',
     className: 'form-input mono',

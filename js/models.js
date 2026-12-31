@@ -47,6 +47,9 @@ export const PAYMENT_STATUSES = ['UNPAID', 'PARTIAL', 'PAID', 'VOID'];
 
 export { OFFICIAL_SERVICES_CATALOG as SEED_SERVICES, OFFICIAL_PRICE_LIST_VERSION } from './priceListData.js';
 
+export const DEFAULT_INVOICE_START = 2020;
+export const DEFAULT_JOB_START = 1611;
+
 // Spec §2.2, §4.8, §8.7 + Uploaded Tax Invoice PDF: Default settings record.
 export const DEFAULT_SETTINGS = {
   id: 1,
