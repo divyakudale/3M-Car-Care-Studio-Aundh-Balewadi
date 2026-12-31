@@ -244,7 +244,24 @@ async function bootstrap() {
     if (err.message === 'STORAGE_UNAVAILABLE' || err.message === 'DB_BLOCKED') {
       ui.renderStorageUnavailable(root);
     } else {
-      ui.toast(`Startup error: ${err.message}`, 'error');
+      ui.clearNode(root);
+      root.appendChild(
+        ui.el('div', { className: 'boot-screen' }, [
+          ui.el('div', { className: 'boot-mark', text: '3M' }),
+          ui.el('p', {
+            className: 'boot-text',
+            style: 'color: #dc2626; font-weight: 600;',
+            text: `Startup error: ${err?.message || err}`,
+          }),
+          ui.el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            style: 'margin-top: 12px;',
+            text: 'Reload App',
+            onClick: () => window.location.reload(),
+          }),
+        ])
+      );
     }
   }
 }
