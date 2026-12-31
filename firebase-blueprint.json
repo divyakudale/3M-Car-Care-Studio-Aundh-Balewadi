@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "Customer": {
+      "title": "Customer",
+      "description": "Studio customer record scoped to the authenticated account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "altPhone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 400 },
+        "gstNo": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isWalkIn": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "isActive", "isDeleted", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Vehicle registered under a studio customer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "integer" },
+        "regNo": { "type": "string", "maxLength": 20 },
+        "make": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "segment": { "type": "string", "enum": ["SMALL", "MEDIUM", "LARGE", "XLARGE"] },
+        "color": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "customerId", "make", "model", "segment", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Catalog service, treatment, or product with pricing rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "pricingType": { "type": "string", "enum": ["FIXED", "PER_SQFT", "PER_SEGMENT"] },
+        "basePrice": { "type": "number" },
+        "segmentPrices": { "type": "object" },
+        "hsnSac": { "type": "string", "maxLength": 20 },
+        "gstRate": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "pricingType", "isActive", "isDeleted", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Workshop job card with sequential non-reusable job number.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobNo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerId": { "type": "integer" },
+        "vehicleId": { "type": "integer" },
+        "status": { "type": "string", "enum": ["OPEN", "WIP", "COMPLETE", "CANCELLED"] },
+        "jobDate": { "type": "string", "maxLength": 20 },
+        "expectedDelivery": { "type": "string", "maxLength": 20 },
+        "odometer": { "type": "string", "maxLength": 30 },
+        "remarks": { "type": "string", "maxLength": 1500 },
+        "cancelReason": { "type": "string", "maxLength": 400 },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "deletedAt": { "type": "string", "maxLength": 40 },
+        "invoiceId": { "type": "integer" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "jobNo", "customerId", "status", "isDeleted", "createdBy", "createdAt", "updatedAt"]
+    },
+    "JobItem": {
+      "title": "JobItem",
+      "description": "Individual treatment or service line item on a job card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobId": { "type": "integer" },
+        "serviceId": { "type": "integer" },
+        "serviceNameSnapshot": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "hsnSac": { "type": "string", "maxLength": 20 },
+        "pricingTypeSnapshot": { "type": "string", "enum": ["FIXED", "PER_SQFT", "PER_SEGMENT"] },
+        "qty": { "type": "number" },
+        "sqft": { "type": "number" },
+        "rate": { "type": "number" },
+        "grossAmount": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["NONE", "PERCENT", "FLAT"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "amount": { "type": "number" },
+        "segment": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "jobId", "serviceNameSnapshot", "pricingTypeSnapshot", "amount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Tax invoice record with immutable sequential number and snapshot totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "jobId": { "type": "integer" },
+        "jobNoSnapshot": { "type": "string", "maxLength": 40 },
+        "odometerSnapshot": { "type": "string", "maxLength": 30 },
+        "customerId": { "type": "integer" },
+        "vehicleId": { "type": "integer" },
+        "invoiceDate": { "type": "string", "maxLength": 20 },
+        "customerSnapshot": { "type": "object" },
+        "vehicleSnapshot": { "type": "object" },
+        "itemsSnapshot": { "type": "array" },
+        "grossSubtotal": { "type": "number" },
+        "lineDiscountTotal": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["NONE", "PERCENT", "FLAT"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxableValue": { "type": "number" },
+        "taxMode": { "type": "string", "enum": ["INCLUSIVE", "EXCLUSIVE", "NONE"] },
+        "taxRate": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "roundOff": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "balance": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIAL", "PAID", "VOID"] },
+        "voidReason": { "type": "string", "maxLength": 400 },
+        "voidedAt": { "type": "string", "maxLength": 40 },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "invoiceNo", "customerId", "invoiceDate", "customerSnapshot", "itemsSnapshot", "grandTotal", "paidAmount", "balance", "paymentStatus", "isDeleted", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment or refund transaction linked to an invoice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "integer" },
+        "amount": { "type": "number" },
+        "mode": { "type": "string", "enum": ["CASH", "UPI"] },
+        "reference": { "type": "string", "maxLength": 120 },
+        "refNo": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "paidOn": { "type": "string", "maxLength": 40 },
+        "isSplit": { "type": "boolean" },
+        "isRefund": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "invoiceId", "amount", "mode", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Settings": {
+      "title": "Settings",
+      "description": "Studio business settings, numbering counters, GST defaults, and hashed PINs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "legalName": { "type": "string", "maxLength": 160 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 500 },
+        "phone": { "type": "string", "maxLength": 80 },
+        "stateCode": { "type": "string", "maxLength": 10 },
+        "panNo": { "type": "string", "maxLength": 20 },
+        "gstNo": { "type": "string", "maxLength": 20 },
+        "defaultHsnSac": { "type": "string", "maxLength": 20 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "invoicePrefix": { "type": "string", "maxLength": 16 },
+        "jobPrefix": { "type": "string", "maxLength": 16 },
+        "numberingStyle": { "type": "string", "maxLength": 20 },
+        "counters": { "type": "object" },
+        "taxMode": { "type": "string", "enum": ["INCLUSIVE", "EXCLUSIVE", "NONE"] },
+        "taxRate": { "type": "number" },
+        "footerText": { "type": "string", "maxLength": 400 },
+        "adminPinHash": { "type": "string", "maxLength": 128 },
+        "staffPinHash": { "type": "string", "maxLength": 128 },
+        "catalogVersion": { "type": "number" },
+        "lastBackupAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "legalName", "businessName", "taxMode", "taxRate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail for billing operations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entity": { "type": "string", "maxLength": 40 },
+        "entityId": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 30 },
+        "oldValue": { "type": "object" },
+        "newValue": { "type": "object" },
+        "by": { "type": "string", "maxLength": 40 },
+        "at": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "entity", "action", "by", "at", "createdAt"]
+    },
+    "MetaCounters": {
+      "title": "MetaCounters",
+      "description": "Atomic sequential ID allocator for collections under a user workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nextIds": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nextIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}/customers/{docId}": {
+      "schema": { "$ref": "Customer" },
+      "description": "Customer profiles belonging to the authenticated studio account."
+    },
+    "/users/{uid}/vehicles/{docId}": {
+      "schema": { "$ref": "Vehicle" },
+      "description": "Vehicle records belonging to the authenticated studio account."
+    },
+    "/users/{uid}/services/{docId}": {
+      "schema": { "$ref": "Service" },
+      "description": "Catalog services and pricing belonging to the authenticated studio account."
+    },
+    "/users/{uid}/jobs/{docId}": {
+      "schema": { "$ref": "Job" },
+      "description": "Job cards belonging to the authenticated studio account."
+    },
+    "/users/{uid}/jobItems/{docId}": {
+      "schema": { "$ref": "JobItem" },
+      "description": "Line items attached to jobs belonging to the authenticated studio account."
+    },
+    "/users/{uid}/invoices/{docId}": {
+      "schema": { "$ref": "Invoice" },
+      "description": "Invoices (active and voided/retired) belonging to the authenticated studio account."
+    },
+    "/users/{uid}/payments/{docId}": {
+      "schema": { "$ref": "Payment" },
+      "description": "Payments and refunds belonging to the authenticated studio account."
+    },
+    "/users/{uid}/settings/{docId}": {
+      "schema": { "$ref": "Settings" },
+      "description": "Studio settings and PIN hashes stored at document ID 'main'."
+    },
+    "/users/{uid}/auditLog/{docId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Append-only audit trail belonging to the authenticated studio account."
+    },
+    "/users/{uid}/meta/{docId}": {
+      "schema": { "$ref": "MetaCounters" },
+      "description": "Atomic sequential ID allocator stored at document ID 'counters'."
+    }
+  }
+}

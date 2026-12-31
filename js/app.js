@@ -4,6 +4,7 @@ import * as models from './models.js';
 import * as format from './format.js';
 import * as ui from './ui.js';
 import * as auth from './auth.js';
+import { onFirebaseAuthChanged, getCurrentFirebaseUser } from './firebaseClient.js';
 import { renderDashboard } from './dashboard.js';
 import { renderCustomersList, renderCustomerDetail } from './customers.js';
 import { renderServices } from './services.js';
@@ -212,6 +213,20 @@ function renderShell() {
   }
 
   window.onhashchange = handleRoute;
+
+  // Gently refresh list/dashboard views when another device updates Firestore.
+  window.addEventListener('studio-cloud-sync', () => {
+    if (!auth.isAuthenticated()) return;
+    const modalRoot = document.getElementById('modal-root');
+    if (modalRoot && !modalRoot.hidden) return;
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+    const { section, param } = parseRoute();
+    if (['dashboard', 'customers', 'services', 'jobs', 'invoices', 'reports'].includes(section) && !param) {
+      handleRoute();
+    }
+  });
+
   if (!window.location.hash) {
     let savedHash = '#/dashboard';
     try {
@@ -226,8 +241,64 @@ function renderShell() {
   }
 }
 
+let offeredMigrationForUid = null;
+
+async function maybeOfferLegacyMigration(uid) {
+  if (offeredMigrationForUid === uid) return;
+  offeredMigrationForUid = uid;
+  try {
+    const [customers, invoices, legacy] = await Promise.all([
+      db.getAll('customers'),
+      db.getAll('invoices'),
+      db.detectLegacyLocalData(),
+    ]);
+    if (!legacy.exists || customers.length > 0 || invoices.length > 0) return;
+    const summaryParts = [];
+    if (legacy.counts.customers) summaryParts.push(`${legacy.counts.customers} customer(s)`);
+    if (legacy.counts.jobs) summaryParts.push(`${legacy.counts.jobs} job(s)`);
+    if (legacy.counts.invoices) summaryParts.push(`${legacy.counts.invoices} invoice(s)`);
+    const ok = await ui.confirmDialog({
+      title: 'Import Existing Browser Data?',
+      message: `We found local Studio Billing data on this device (${summaryParts.join(', ')}). Would you like to copy it into your Google cloud account so it syncs across all your devices?`,
+      confirmLabel: 'Import to Cloud',
+      cancelLabel: 'Start Fresh',
+    });
+    if (!ok) return;
+    ui.toast('Importing local data to cloud...', 'info', 5000);
+    await db.importLegacyLocalData();
+    ui.toast('Local data imported to cloud successfully.', 'success');
+  } catch (err) {
+    ui.toast(`Could not import local data: ${err.message}`, 'error');
+  }
+}
+
+function renderLoadingState(root, text = 'Syncing your cloud data...') {
+  ui.clearNode(root);
+  root.appendChild(
+    ui.el('div', { className: 'boot-screen' }, [
+      ui.el('div', { className: 'boot-mark', text: '3M' }),
+      ui.el('p', { className: 'boot-text', text }),
+    ])
+  );
+}
+
 async function renderAuthOrApp() {
   const root = document.getElementById('app-root');
+  const fbUser = getCurrentFirebaseUser();
+
+  if (!fbUser) {
+    auth.renderGoogleSignIn(root, async () => {
+      await renderAuthOrApp();
+    });
+    return;
+  }
+
+  if (!db.isCloudReady()) {
+    renderLoadingState(root, 'Syncing your cloud data...');
+    await db.setCloudUser(fbUser.uid);
+    await maybeOfferLegacyMigration(fbUser.uid);
+  }
+
   const status = await auth.initAuth(() => renderAuthOrApp());
 
   if (status.needsSetup) {
@@ -243,14 +314,20 @@ async function renderAuthOrApp() {
 
 async function bootstrap() {
   const root = document.getElementById('app-root');
-  try {
-    await db.openDatabase();
-    auth.initActivityListeners();
-    await renderAuthOrApp();
-  } catch (err) {
-    if (err.message === 'STORAGE_UNAVAILABLE' || err.message === 'DB_BLOCKED') {
-      ui.renderStorageUnavailable(root);
-    } else {
+  let handledFirstAuth = false;
+  auth.initActivityListeners();
+
+  onFirebaseAuthChanged(async (user) => {
+    try {
+      if (!user) {
+        db.clearCloudUser();
+        offeredMigrationForUid = null;
+      }
+      if (!handledFirstAuth || !user) {
+        handledFirstAuth = true;
+        await renderAuthOrApp();
+      }
+    } catch (err) {
       ui.clearNode(root);
       root.appendChild(
         ui.el('div', { className: 'boot-screen' }, [
@@ -270,7 +347,7 @@ async function bootstrap() {
         ])
       );
     }
-  }
+  });
 }
 
 bootstrap();

@@ -1,6 +1,7 @@
 // Admin-only Settings screen (Spec §8.9, §12).
 import * as db from './db.js';
-import { hashPin, isAdmin } from './auth.js';
+import { hashPin, isAdmin, signOutCloudAccount } from './auth.js';
+import { getCurrentFirebaseUser } from './firebaseClient.js';
 import {
   DEFAULT_INVOICE_START,
   DEFAULT_JOB_START,
@@ -17,7 +18,7 @@ import {
   removeCustomCarModel,
   getAllCarCompanies,
 } from './carModels.js';
-import { el, clearNode, toast, withSubmitLock } from './ui.js';
+import { el, clearNode, toast, confirmDialog, withSubmitLock } from './ui.js';
 
 export async function renderSettings(container) {
   clearNode(container);
@@ -35,13 +36,102 @@ export async function renderSettings(container) {
     return;
   }
 
-  const settings = await db.get('settings', 1);
+  const [settings, legacyInfo] = await Promise.all([
+    db.get('settings', 1),
+    db.detectLegacyLocalData(),
+  ]);
+  const fbUser = getCurrentFirebaseUser();
   const fyCode = getFinancialYearCode();
   const rawCounters = settings.counters?.[fyCode] || { invoice: 0, job: 0 };
   const currentCounters = {
     invoice: Math.max(Number(rawCounters.invoice || 0), DEFAULT_INVOICE_START - 1),
     job: Math.max(Number(rawCounters.job || 0), DEFAULT_JOB_START - 1),
   };
+
+  // 0. Cloud Sync & Account Card
+  const legacyParts = [];
+  if (legacyInfo?.counts?.customers) legacyParts.push(`${legacyInfo.counts.customers} customer(s)`);
+  if (legacyInfo?.counts?.jobs) legacyParts.push(`${legacyInfo.counts.jobs} job(s)`);
+  if (legacyInfo?.counts?.invoices) legacyParts.push(`${legacyInfo.counts.invoices} invoice(s)`);
+
+  const syncRefreshBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-secondary btn-sm',
+    text: 'Refresh from Cloud',
+    onClick: async () => {
+      await withSubmitLock(syncRefreshBtn, async () => {
+        try {
+          await db.refreshFromCloud();
+          toast('Data refreshed from cloud.', 'success');
+          renderSettings(container);
+        } catch (err) {
+          toast(`Refresh failed: ${err.message}`, 'error');
+        }
+      });
+    },
+  });
+
+  const importLocalBtn = legacyInfo?.exists
+    ? el('button', {
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        text: 'Import Local Browser Data',
+        onClick: async () => {
+          const ok = await confirmDialog({
+            title: 'Import Local Data to Cloud?',
+            message: `Found ${legacyParts.join(', ')} stored locally in this browser. Copy them into your Google cloud account (${fbUser?.email || ''})? Existing matching IDs will be updated.`,
+            confirmLabel: 'Import Now',
+          });
+          if (!ok) return;
+          await withSubmitLock(importLocalBtn, async () => {
+            try {
+              await db.importLegacyLocalData();
+              toast('Local browser data imported to cloud.', 'success');
+              renderSettings(container);
+            } catch (err) {
+              toast(`Import failed: ${err.message}`, 'error');
+            }
+          });
+        },
+      })
+    : null;
+
+  const signOutBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-ghost btn-sm',
+    style: 'color: var(--status-danger);',
+    text: 'Sign Out of Google',
+    onClick: async () => {
+      const ok = await confirmDialog({
+        title: 'Sign out of Google?',
+        message: 'Your data stays safely synced in the cloud. You can sign back in with the same email on any device.',
+        confirmLabel: 'Sign Out',
+      });
+      if (ok) await signOutCloudAccount();
+    },
+  });
+
+  container.appendChild(
+    el('div', { className: 'surface-card' }, [
+      el('div', { className: 'section-header' }, [
+        el('div', {}, [
+          el('h2', { className: 'section-title', text: 'Cloud Sync & Account' }),
+          el('p', {
+            className: 'muted-meta',
+            style: 'margin: 2px 0 0;',
+            text: fbUser?.email
+              ? `Synced automatically across devices using ${fbUser.email}`
+              : 'Synced with your Google account',
+          }),
+        ]),
+        el('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center;' }, [
+          syncRefreshBtn,
+          importLocalBtn,
+          signOutBtn,
+        ]),
+      ]),
+    ])
+  );
 
   // 1. Business & Tax Settings
   const legalNameIn = el('input', { type: 'text', className: 'form-input', value: settings.legalName || '', placeholder: 'e.g. K.K.AUTOSHINE' });

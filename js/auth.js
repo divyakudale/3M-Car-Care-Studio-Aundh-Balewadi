@@ -2,6 +2,11 @@
 import * as db from './db.js';
 import { ROLES, isValidPin } from './models.js';
 import { el, clearNode, toast, withSubmitLock } from './ui.js';
+import {
+  getCurrentFirebaseUser,
+  signInWithGoogle,
+  signOutGoogle,
+} from './firebaseClient.js';
 
 const SESSION_KEY = 'studio_billing_session';
 const LOCK_KEY = 'studio_billing_lock';
@@ -117,6 +122,75 @@ export function logout(reason = '') {
   }
   if (reason) toast(reason, 'info');
   if (onAuthChangeCallback) onAuthChangeCallback();
+}
+
+export async function signOutCloudAccount() {
+  currentSession = null;
+  saveSessionToTab(null);
+  if (inactivityTimerId) {
+    window.clearTimeout(inactivityTimerId);
+    inactivityTimerId = null;
+  }
+  db.clearCloudUser();
+  await signOutGoogle();
+  toast('Signed out of Google account.', 'info');
+  if (onAuthChangeCallback) onAuthChangeCallback();
+}
+
+// Cloud Sync Google Sign-In gate (required before accessing synced studio data).
+export function renderGoogleSignIn(root, onSignedIn) {
+  clearNode(root);
+  const errorEl = el('p', { className: 'auth-error', text: '' });
+  const googleBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-primary',
+    style: 'width: 100%; min-height: 46px; font-size: 14.5px; display: inline-flex; align-items: center; justify-content: center; gap: 10px;',
+    text: 'Continue with Google',
+  });
+
+  googleBtn.addEventListener('click', async () => {
+    errorEl.textContent = '';
+    googleBtn.disabled = true;
+    const prevText = googleBtn.textContent;
+    googleBtn.textContent = 'Signing in...';
+    try {
+      const user = await signInWithGoogle();
+      if (user && onSignedIn) onSignedIn(user);
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        errorEl.textContent = 'Sign-in cancelled. Click again to continue.';
+      } else if (code === 'auth/popup-blocked') {
+        errorEl.textContent = 'Popup was blocked by your browser. Please allow popups for this site and try again.';
+      } else {
+        errorEl.textContent = err?.message || 'Could not sign in with Google.';
+      }
+    } finally {
+      googleBtn.disabled = false;
+      googleBtn.textContent = prevText;
+    }
+  });
+
+  root.appendChild(
+    el('div', { className: 'auth-screen' }, [
+      el('div', { className: 'auth-card' }, [
+        el('div', { className: 'auth-brand' }, [
+          el('div', { className: 'auth-logo', text: '3M' }),
+          el('div', {}, [
+            el('h1', { className: 'auth-title', text: 'Studio Billing' }),
+            el('p', { className: 'auth-subtitle', text: '3M Car Care Studio · Aundh-Balewadi' }),
+          ]),
+        ]),
+        el('p', {
+          className: 'muted-meta',
+          style: 'margin: 0 0 18px; line-height: 1.5; font-size: 13.5px;',
+          text: 'Sign in with your Google account to sync customers, jobs, and invoices securely across your computer, tablet, and phone.',
+        }),
+        googleBtn,
+        errorEl,
+      ]),
+    ])
+  );
 }
 
 export async function initAuth(onAuthChange) {
@@ -409,6 +483,7 @@ export function renderPinLogin(root, onSuccess) {
     })
   );
 
+  const fbUser = getCurrentFirebaseUser();
   root.appendChild(
     el('div', { className: 'auth-screen' }, [
       el('div', { className: 'auth-card' }, [
@@ -422,6 +497,22 @@ export function renderPinLogin(root, onSuccess) {
         el('div', { className: 'pin-dots', 'aria-label': 'PIN progress' }, dots),
         keypad,
         errorEl,
+        fbUser?.email
+          ? el('div', {
+              style: 'margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-hairline); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px;',
+            }, [
+              el('span', { className: 'muted-meta', text: fbUser.email }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                text: 'Switch Account',
+                onClick: async () => {
+                  window.removeEventListener('keydown', onKeyDown);
+                  await signOutCloudAccount();
+                },
+              }),
+            ])
+          : null,
       ]),
     ])
   );
