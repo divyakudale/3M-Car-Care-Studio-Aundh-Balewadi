@@ -1589,7 +1589,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     ])
   );
 
-  // Printable A4 Tax Invoice (matches K.K.Autoshine / 3M Car Care Studio official PDF format)
+  // Printable A4 Tax Invoice (matches K.K.AUTOSHINE / 3M Car Care Studio official PDF format)
   const fmtPlain = (paise) => (Math.round(Number(paise || 0)) / 100).toFixed(2);
   const defaultHsn = settings?.defaultHsnSac || '998729';
   const taxRateNum = inv.taxMode === 'NONE' ? 0 : Number(inv.taxRate || 0);
@@ -1610,8 +1610,8 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
   });
   const rawLegalName = String(settings?.legalName || '').trim();
   const legalName =
-    !rawLegalName || rawLegalName.toUpperCase() === 'K.K.PUBLICITY'
-      ? 'K.K.Autoshine'
+    !rawLegalName || ['K.K.PUBLICITY', 'K.K.AUTOSHINE'].includes(rawLegalName.toUpperCase())
+      ? 'K.K.AUTOSHINE'
       : rawLegalName;
   const studioAddr =
     settings?.address ||
@@ -1663,13 +1663,13 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     el('div', { className: 'inv-table-wrap' }, [
       el('table', { className: 'inv-table is-service' }, [
         el('colgroup', {}, [
-          el('col', { style: 'width: 25.01%;' }),
-          el('col', { style: 'width: 12.86%;' }),
-          el('col', { style: 'width: 12.03%;' }),
-          el('col', { style: 'width: 12.00%;' }),
-          el('col', { style: 'width: 11.99%;' }),
-          el('col', { style: 'width: 13.95%;' }),
-          el('col', { style: 'width: 12.16%;' }),
+          el('col', { style: 'width: 26.52%;' }),
+          el('col', { style: 'width: 12.50%;' }),
+          el('col', { style: 'width: 11.56%;' }),
+          el('col', { style: 'width: 11.75%;' }),
+          el('col', { style: 'width: 10.23%;' }),
+          el('col', { style: 'width: 12.50%;' }),
+          el('col', { style: 'width: 14.94%;' }),
         ]),
         el('thead', {}, [
           el('tr', {}, [
@@ -1713,14 +1713,14 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     el('div', { className: 'inv-table-wrap' }, [
       el('table', { className: 'inv-table is-gst' }, [
         el('colgroup', {}, [
-          el('col', { style: 'width: 10.55%;' }),
-          el('col', { style: 'width: 7.88%;' }),
-          el('col', { style: 'width: 10.87%;' }),
-          el('col', { style: 'width: 8.57%;' }),
-          el('col', { style: 'width: 18.04%;' }),
-          el('col', { style: 'width: 11.99%;' }),
-          el('col', { style: 'width: 19.94%;' }),
-          el('col', { style: 'width: 12.16%;' }),
+          el('col', { style: 'width: 12.64%;' }),
+          el('col', { style: 'width: 8.43%;' }),
+          el('col', { style: 'width: 12.64%;' }),
+          el('col', { style: 'width: 8.42%;' }),
+          el('col', { style: 'width: 17.09%;' }),
+          el('col', { style: 'width: 11.38%;' }),
+          el('col', { style: 'width: 18.01%;' }),
+          el('col', { style: 'width: 11.40%;' }),
         ]),
         el('thead', {}, [
           el('tr', {}, [
@@ -1809,12 +1809,12 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     el('div', { className: 'inv-table-wrap' }, [
       el('table', { className: 'inv-table is-payments' }, [
         el('colgroup', {}, [
-          el('col', { style: 'width: 25.01%;' }),
-          el('col', { style: 'width: 12.86%;' }),
-          el('col', { style: 'width: 18.04%;' }),
-          el('col', { style: 'width: 17.99%;' }),
-          el('col', { style: 'width: 13.95%;' }),
-          el('col', { style: 'width: 12.16%;' }),
+          el('col', { style: 'width: 29.49%;' }),
+          el('col', { style: 'width: 12.64%;' }),
+          el('col', { style: 'width: 17.09%;' }),
+          el('col', { style: 'width: 17.08%;' }),
+          el('col', { style: 'width: 12.31%;' }),
+          el('col', { style: 'width: 11.40%;' }),
         ]),
         el('thead', {}, [
           el('tr', {}, [
