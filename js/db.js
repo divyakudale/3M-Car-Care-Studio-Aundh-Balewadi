@@ -58,6 +58,7 @@ let currentUid = null;
 let readyPromise = null;
 let cache = {};
 let rawTimestamps = {};
+let resolvedOptimisticIso = {};
 let unsubscribers = [];
 let txChain = Promise.resolve();
 let syncNotifyTimer = null;
@@ -65,9 +66,11 @@ let syncNotifyTimer = null;
 function resetCache() {
   cache = {};
   rawTimestamps = {};
+  resolvedOptimisticIso = {};
   for (const s of ALL_STORES) {
     cache[s] = new Map();
     rawTimestamps[s] = new Map();
+    resolvedOptimisticIso[s] = new Map();
   }
 }
 resetCache();
@@ -334,20 +337,24 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
 
   if (storeName === 'payments') {
     const mode = record.mode === 'UPI' ? 'UPI' : 'CASH';
+    const refVal = clipStr(record.upiRef ?? record.refNo ?? record.reference ?? '', 120);
+    const notesVal = clipStr(record.reason ?? record.notes ?? '', 400);
+    const paidAtVal = clipStr(record.paidAt || record.paidOn || new Date().toISOString(), 40);
+    const isRefundVal = record.type === 'REFUND' || toBool(record.isRefund, false);
     return {
       id: Math.max(1, toInt(record.id, 1)),
       ownerId: uid,
       invoiceId: Math.max(1, toInt(record.invoiceId, 1)),
       amount: toNum(record.amount, 0),
       mode,
-      reference: clipStr(record.reference, 120),
-      refNo: clipStr(record.refNo, 120),
-      notes: clipStr(record.notes, 400),
-      paidAt: clipStr(record.paidAt, 40),
-      paidOn: clipStr(record.paidOn, 40),
+      reference: refVal,
+      refNo: refVal,
+      notes: notesVal,
+      paidAt: paidAtVal,
+      paidOn: paidAtVal,
       isSplit: toBool(record.isSplit, false),
-      isRefund: toBool(record.isRefund, false),
-      createdBy,
+      isRefund: isRefundVal,
+      createdBy: clipStr(record.receivedBy || createdBy, 40) || createdBy,
       createdAt,
       updatedAt,
     };
@@ -408,6 +415,23 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
   throw new Error(`Unknown store: ${storeName}`);
 }
 
+function hydrateRecordData(storeName, id, data) {
+  const base = {
+    ...data,
+    id,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt || data.createdAt),
+  };
+  if (storeName === 'payments') {
+    base.upiRef = data.upiRef ?? data.refNo ?? data.reference ?? '';
+    base.type = data.type ?? (data.isRefund ? 'REFUND' : 'PAYMENT');
+    base.reason = data.reason ?? data.notes ?? '';
+    base.receivedBy = data.receivedBy ?? data.createdBy ?? '';
+    base.paidAt = data.paidAt || data.paidOn || base.createdAt;
+  }
+  return base;
+}
+
 function hydrateDoc(storeName, docSnap) {
   const data = docSnap.data();
   const id = storeName === 'settings' ? 1 : Number(data.id ?? docSnap.id);
@@ -415,12 +439,7 @@ function hydrateDoc(storeName, docSnap) {
     createdAt: data.createdAt instanceof Timestamp ? data.createdAt : null,
     updatedAt: data.updatedAt instanceof Timestamp ? data.updatedAt : null,
   });
-  return {
-    ...data,
-    id,
-    createdAt: tsToIso(data.createdAt),
-    updatedAt: tsToIso(data.updatedAt || data.createdAt),
-  };
+  return hydrateRecordData(storeName, id, data);
 }
 
 function requireUid() {
@@ -606,16 +625,17 @@ function attachRealtimeListeners(uid) {
           snap.forEach((docSnap) => {
             const data = docSnap.data();
             const id = Number(data.id ?? docSnap.id);
+            const prevCached = cache[storeName]?.get(id);
+            const prevRawTs = rawTimestamps[storeName]?.get(id);
+            const nextUpdatedTs = data.updatedAt instanceof Timestamp ? data.updatedAt : null;
+            if (prevCached && prevCached.updatedAt && !prevRawTs?.updatedAt && nextUpdatedTs) {
+              resolvedOptimisticIso[storeName]?.set(id, prevCached.updatedAt);
+            }
             tsMap.set(id, {
               createdAt: data.createdAt instanceof Timestamp ? data.createdAt : null,
-              updatedAt: data.updatedAt instanceof Timestamp ? data.updatedAt : null,
+              updatedAt: nextUpdatedTs,
             });
-            map.set(id, {
-              ...data,
-              id,
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt || data.createdAt),
-            });
+            map.set(id, hydrateRecordData(storeName, id, data));
           });
           cache[storeName] = map;
           rawTimestamps[storeName] = tsMap;
@@ -680,12 +700,7 @@ export async function setCloudUser(uid) {
               createdAt: data.createdAt instanceof Timestamp ? data.createdAt : null,
               updatedAt: data.updatedAt instanceof Timestamp ? data.updatedAt : null,
             });
-            map.set(id, {
-              ...data,
-              id,
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt || data.createdAt),
-            });
+            map.set(id, hydrateRecordData(storeName, id, data));
           });
           cache[storeName] = map;
           rawTimestamps[storeName] = tsMap;
@@ -855,6 +870,7 @@ export async function add(storeName, record, actorRole = 'ADMIN') {
   }
 
   cache[storeName].set(id, structuredClone(localPayload));
+  resolvedOptimisticIso[storeName]?.set(id, nowIso);
   return structuredClone(localPayload);
 }
 
@@ -867,7 +883,13 @@ export async function update(storeName, record, actorRole = 'ADMIN', expectedUpd
   if (!existing) {
     throw new Error('RECORD_NOT_FOUND');
   }
-  if (expectedUpdatedAt && existing.updatedAt && existing.updatedAt !== expectedUpdatedAt) {
+  const reconciledIso = resolvedOptimisticIso[storeName]?.get(key);
+  if (
+    expectedUpdatedAt &&
+    existing.updatedAt &&
+    existing.updatedAt !== expectedUpdatedAt &&
+    expectedUpdatedAt !== reconciledIso
+  ) {
     throw new Error('CONFLICT_UPDATED');
   }
 
@@ -912,6 +934,7 @@ export async function update(storeName, record, actorRole = 'ADMIN', expectedUpd
   }
 
   cache[storeName].set(key, structuredClone(next));
+  resolvedOptimisticIso[storeName]?.set(key, nowIso);
   return structuredClone(next);
 }
 
@@ -1167,8 +1190,12 @@ export async function runTransaction(storeNames, _mode, callback) {
         if (w.op === 'delete') {
           cache[w.storeName]?.delete(w.id);
           rawTimestamps[w.storeName]?.delete(w.id);
+          resolvedOptimisticIso[w.storeName]?.delete(w.id);
         } else {
           cache[w.storeName]?.set(w.id, structuredClone(w.payload));
+          if (w.payload?.updatedAt) {
+            resolvedOptimisticIso[w.storeName]?.set(w.id, w.payload.updatedAt);
+          }
         }
       }
     }

@@ -2,6 +2,8 @@
 import * as db from './db.js';
 import { getRoleLabel, isAdmin } from './auth.js';
 import {
+  SEGMENTS,
+  SEGMENT_LABELS,
   buildInvoiceWhatsAppMessage,
   buildWhatsAppUrl,
   calculateInvoiceTotals,
@@ -10,10 +12,13 @@ import {
   formatInvoiceItemName,
   getFinancialYearCode,
   getPaymentStatus,
+  normalizeRegNo,
+  normalizeSegment,
   parseRupeesToPaise,
   resolveServiceRate,
   toPlainDocNumber,
 } from './models.js';
+import { attachCarModelAutocomplete, isKnownCarModel, saveCustomCarModel } from './carModels.js';
 import { formatDateIST, formatDateTimeIST, formatPhoneDisplay, formatRupees, paiseToInputString, todayISODateIST } from './format.js';
 import {
   el,
@@ -25,7 +30,6 @@ import {
   withSubmitLock,
   renderEmptyState,
 } from './ui.js';
-import { openCustomerModal } from './customers.js';
 import { canSharePdfFile, createInvoicePdfBundle, downloadInvoicePdf, getInvoicePdfFilename } from './invoicePdf.js';
 import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
@@ -660,14 +664,42 @@ export async function renderInvoicesList(container) {
   renderTable();
 }
 
-function renderSimpleInvoiceEdit(container, { existingInv, customers, services, settings }) {
+function renderSimpleInvoiceForm(
+  container,
+  { isEdit, existingInv = null, sourceJob = null, initialItems = [], query = {}, customers = [], vehicles = [], services = [], settings = {} }
+) {
+  const activeCustomers = customers
+    .filter((c) => !c.isDeleted && c.isActive !== false)
+    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   const activeServices = services.filter((s) => !s.isDeleted && s.isActive !== false);
-  const linkedCustomer = customers.find((c) => c.id === existingInv.customerId) || null;
-  const snapCust = existingInv.customerSnapshot || {};
-  const vehSnap = existingInv.vehicleSnapshot || null;
-  const vehSegment = vehSnap?.segment || 'MEDIUM';
 
-  const items = (existingInv.itemsSnapshot || []).map((it) => ({
+  let selectedCustomerId = isEdit
+    ? existingInv?.customerId || 0
+    : sourceJob?.customerId || Number(query.customerId) || 0;
+  let selectedVehicleId = isEdit
+    ? existingInv?.vehicleId || 0
+    : sourceJob?.vehicleId || Number(query.vehicleId) || 0;
+
+  const linkedCustomer =
+    customers.find((c) => c.id === selectedCustomerId) || null;
+  const linkedVehicle =
+    vehicles.find((v) => v.id === selectedVehicleId) || null;
+
+  const snapCust = isEdit ? existingInv.customerSnapshot || {} : {};
+  const snapVeh = isEdit ? existingInv.vehicleSnapshot || {} : {};
+  const initCust = isEdit ? { ...linkedCustomer, ...snapCust } : linkedCustomer || {};
+  const initVeh = isEdit ? { ...linkedVehicle, ...snapVeh } : linkedVehicle || {};
+
+  const invoiceDate = isEdit
+    ? existingInv.invoiceDate || todayISODateIST()
+    : todayISODateIST();
+  const jobNoText = isEdit
+    ? toPlainDocNumber(existingInv.jobNoSnapshot)
+    : sourceJob
+      ? toPlainDocNumber(sourceJob.jobNo)
+      : '';
+
+  const items = (initialItems || []).map((it) => ({
     ...it,
     pricingTypeSnapshot: it.pricingTypeSnapshot || 'FIXED',
     qty: it.qty || 1,
@@ -679,55 +711,213 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
   }));
 
   const contextParts = [];
-  const plainJob = toPlainDocNumber(existingInv.jobNoSnapshot);
-  if (plainJob) contextParts.push(`Job ${plainJob}`);
-  if (existingInv.invoiceDate) contextParts.push(formatDateIST(existingInv.invoiceDate));
-  if (vehSnap) {
-    const vehText = [vehSnap.make, vehSnap.model].filter(Boolean).join(' ').trim();
-    if (vehText || vehSnap.regNo) {
-      contextParts.push(vehSnap.regNo ? `${vehText}${vehText ? ' ' : ''}(${vehSnap.regNo})` : vehText);
-    }
-  }
+  if (jobNoText) contextParts.push(`Job ${jobNoText}`);
+  if (invoiceDate) contextParts.push(formatDateIST(invoiceDate));
+
+  // Optional quick pickers on Create (and vehicle picker if customer has saved vehicles)
+  const custPicker = el('select', { className: 'form-select' });
+  const custPickerWrap = el('div', { className: 'form-field is-full' }, [
+    el('label', { className: 'form-label', text: 'Existing Customer (optional — or type details below)' }),
+    custPicker,
+  ]);
+  const vehPicker = el('select', { className: 'form-select' });
+  const vehPickerWrap = el('div', { className: 'form-field is-full', hidden: true }, [
+    el('label', { className: 'form-label', text: 'Saved Vehicle (optional — or edit details below)' }),
+    vehPicker,
+  ]);
 
   // Card 1 inputs: Customer Details
   const custNameIn = el('input', {
     type: 'text',
     className: 'form-input',
     placeholder: 'Customer full name',
-    value: snapCust.name || linkedCustomer?.name || '',
+    value: initCust.name || '',
   });
   const custPhoneIn = el('input', {
     type: 'tel',
-    className: 'form-input',
+    className: 'form-input mono',
     placeholder: '10-digit mobile number',
-    value: snapCust.phone || linkedCustomer?.phone || '',
+    value: initCust.phone || '',
   });
   const custEmailIn = el('input', {
     type: 'email',
     className: 'form-input',
     placeholder: 'Email address (optional)',
-    value: snapCust.email || linkedCustomer?.email || '',
+    value: initCust.email || '',
   });
   const custGstIn = el('input', {
     type: 'text',
     className: 'form-input mono',
     placeholder: 'GSTIN (optional)',
-    value: snapCust.gstNo || linkedCustomer?.gstNo || '',
+    value: initCust.gstNo || '',
   });
   const custAddressIn = el('textarea', {
     className: 'form-textarea',
     rows: '2',
     placeholder: 'Customer address (optional)',
-    value: snapCust.address || linkedCustomer?.address || '',
+    value: initCust.address || '',
   });
 
-  // Card 3 inputs: Invoice Discount (keeps invoice's existing taxMode/taxRate intact)
+  // Card 2 inputs: Vehicle Details
+  const vehMakeIn = el('input', {
+    type: 'text',
+    className: 'form-input',
+    placeholder: 'e.g. Hyundai, BMW, Tata',
+    value: initVeh.make || '',
+  });
+  const vehModelIn = el('input', {
+    type: 'text',
+    className: 'form-input',
+    placeholder: 'e.g. Creta, 330i, Nexon',
+    value: initVeh.model || '',
+  });
+  const vehRegIn = el('input', {
+    type: 'text',
+    className: 'form-input mono',
+    placeholder: 'e.g. MH12AB1234',
+    value: initVeh.regNo || '',
+    maxLength: '16',
+  });
+  const initSeg = normalizeSegment(initVeh.segment || 'MEDIUM');
+  const vehSegmentSel = el(
+    'select',
+    { className: 'form-select' },
+    SEGMENTS.map((seg) =>
+      el('option', { value: seg, text: SEGMENT_LABELS[seg] || seg, selected: initSeg === seg })
+    )
+  );
+  vehSegmentSel.value = initSeg;
+  const vehSegHint = el('div', {
+    className: 'field-hint',
+    text: 'Auto-fills from vehicle list, or pick manually.',
+  });
+  const saveToListCb = el('input', { type: 'checkbox', checked: true });
+  const saveToListText = el('span', { text: 'Save this make & model to list' });
+  const saveToListRow = el(
+    'label',
+    { className: 'checkbox-row', hidden: true, style: 'min-height: 30px; font-size: 13px; color: var(--text-secondary);' },
+    [saveToListCb, saveToListText]
+  );
+  const vehOdometerIn = el('input', {
+    type: 'text',
+    className: 'form-input mono',
+    placeholder: 'e.g. 24500 km (optional)',
+    value: isEdit ? existingInv.odometerSnapshot || '' : sourceJob?.odometer || '',
+    maxLength: '30',
+  });
+
+  const autoLists = attachCarModelAutocomplete({
+    makeInput: vehMakeIn,
+    modelInput: vehModelIn,
+    onSegmentDetected: (detected) => {
+      vehSegmentSel.value = detected;
+      vehSegHint.textContent = `Auto-selected: ${SEGMENT_LABELS[detected] || detected}`;
+      renderTreatmentsAndTotals();
+    },
+    onUnknownCar: (isUnknown, make, model) => {
+      if (isUnknown) {
+        vehSegHint.textContent = 'Not in vehicle list — pick the segment manually.';
+        saveToListText.textContent = `Save "${make} ${model}" to vehicle list`;
+        saveToListRow.hidden = false;
+      } else {
+        saveToListRow.hidden = true;
+      }
+    },
+  });
+
+  function fillCustomerFields(cust) {
+    custNameIn.value = cust?.name || '';
+    custPhoneIn.value = cust?.phone || '';
+    custEmailIn.value = cust?.email || '';
+    custGstIn.value = cust?.gstNo || '';
+    custAddressIn.value = cust?.address || '';
+  }
+
+  function fillVehicleFields(veh) {
+    vehMakeIn.value = veh?.make || '';
+    vehModelIn.value = veh?.model || '';
+    vehRegIn.value = veh?.regNo || '';
+    const nextSeg = normalizeSegment(veh?.segment || 'MEDIUM');
+    vehSegmentSel.value = nextSeg;
+    vehSegHint.textContent = 'Auto-fills from vehicle list, or pick manually.';
+    saveToListRow.hidden = true;
+  }
+
+  function syncVehiclePicker(custId, keepVehicleId = 0) {
+    const custVehicles = vehicles.filter((v) => v.customerId === custId && v.isActive !== false);
+    clearNode(vehPicker);
+    if (!custId || custVehicles.length === 0) {
+      vehPickerWrap.hidden = true;
+      return;
+    }
+    vehPickerWrap.hidden = false;
+    vehPicker.appendChild(el('option', { value: '', text: '— New / custom vehicle details —' }));
+    for (const v of custVehicles) {
+      vehPicker.appendChild(
+        el('option', {
+          value: String(v.id),
+          text: `${v.make} ${v.model}${v.regNo ? ` (${v.regNo})` : ''}`,
+        })
+      );
+    }
+    if (keepVehicleId && custVehicles.some((v) => v.id === keepVehicleId)) {
+      vehPicker.value = String(keepVehicleId);
+    } else if (!isEdit && custVehicles.length > 0) {
+      vehPicker.value = String(custVehicles[0].id);
+      selectedVehicleId = custVehicles[0].id;
+      fillVehicleFields(custVehicles[0]);
+    } else {
+      vehPicker.value = '';
+    }
+  }
+
+  if (!isEdit) {
+    custPicker.appendChild(el('option', { value: '', text: '— New customer (enter details below) —' }));
+    for (const c of activeCustomers) {
+      custPicker.appendChild(
+        el('option', { value: String(c.id), text: c.phone ? `${c.name} (${c.phone})` : c.name })
+      );
+    }
+    custPicker.value = selectedCustomerId ? String(selectedCustomerId) : '';
+    if (selectedCustomerId) {
+      syncVehiclePicker(selectedCustomerId, selectedVehicleId);
+    }
+    custPicker.addEventListener('change', () => {
+      selectedCustomerId = Number(custPicker.value) || 0;
+      selectedVehicleId = 0;
+      if (selectedCustomerId) {
+        const picked = activeCustomers.find((c) => c.id === selectedCustomerId);
+        if (picked) fillCustomerFields(picked);
+        syncVehiclePicker(selectedCustomerId, 0);
+      } else {
+        fillCustomerFields(null);
+        fillVehicleFields(null);
+        vehPickerWrap.hidden = true;
+      }
+      renderTreatmentsAndTotals();
+    });
+  } else {
+    syncVehiclePicker(selectedCustomerId, selectedVehicleId);
+  }
+
+  vehPicker.addEventListener('change', () => {
+    selectedVehicleId = Number(vehPicker.value) || 0;
+    if (selectedVehicleId) {
+      const picked = vehicles.find((v) => v.id === selectedVehicleId);
+      if (picked) fillVehicleFields(picked);
+    }
+    renderTreatmentsAndTotals();
+  });
+
+  vehSegmentSel.addEventListener('change', () => renderTreatmentsAndTotals());
+
+  // Card 4 inputs: Invoice Discount (keeps existing/default taxMode & taxRate intact)
   const discountTypeSel = el('select', { className: 'form-select' }, [
     el('option', { value: 'NONE', text: 'No Discount' }),
     el('option', { value: 'PERCENT', text: 'Percent (%)' }),
     el('option', { value: 'FLAT', text: 'Flat Amount (₹)' }),
   ]);
-  discountTypeSel.value = existingInv.discountType || 'NONE';
+  discountTypeSel.value = isEdit ? existingInv.discountType || 'NONE' : 'NONE';
 
   const discountValLabel = el('label', { className: 'form-label', text: 'Discount Value' });
   const discountValIn = el('input', {
@@ -737,9 +927,9 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
     step: '0.01',
     placeholder: '0',
     value:
-      existingInv.discountType === 'FLAT'
+      isEdit && existingInv.discountType === 'FLAT'
         ? paiseToInputString(existingInv.discountValue || 0)
-        : existingInv.discountType === 'PERCENT'
+        : isEdit && existingInv.discountType === 'PERCENT'
           ? String(existingInv.discountValue || '')
           : '',
   });
@@ -764,6 +954,10 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
   const itemsArea = el('div');
   const totalsArea = el('div', { style: 'width: 100%; display: flex; justify-content: flex-end;' });
 
+  function getActiveSegment() {
+    return normalizeSegment(vehSegmentSel.value || 'MEDIUM');
+  }
+
   function getTotals() {
     const grossSubtotal = items.reduce((s, it) => s + (it.grossAmount ?? it.amount ?? 0), 0);
     const lineDiscountTotal = items.reduce((s, it) => s + (it.discountAmount || 0), 0);
@@ -772,8 +966,13 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
     let dVal = 0;
     if (dType === 'PERCENT') dVal = Math.min(100, Math.max(0, Number(discountValIn.value || 0)));
     if (dType === 'FLAT') dVal = parseRupeesToPaise(discountValIn.value || '0') ?? 0;
-    const taxMode = existingInv.taxMode || settings?.taxMode || 'INCLUSIVE';
-    const taxRate = taxMode === 'NONE' ? 0 : (existingInv.taxRate ?? settings?.taxRate ?? 18);
+    const taxMode = (isEdit ? existingInv.taxMode : settings?.taxMode) || settings?.taxMode || 'INCLUSIVE';
+    const taxRate =
+      taxMode === 'NONE'
+        ? 0
+        : isEdit
+          ? (existingInv.taxRate ?? settings?.taxRate ?? 18)
+          : (settings?.taxRate ?? 18);
     return {
       grossSubtotal,
       lineDiscountTotal,
@@ -804,6 +1003,7 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
     let mode = existingItem?.pricingTypeSnapshot || 'FIXED';
     let serviceId = existingItem?.serviceId ?? null;
     const hsnSac = existingItem?.hsnSac || settings?.defaultHsnSac || '998729';
+    const currentSeg = getActiveSegment();
 
     const svcPicker = el('select', { className: 'form-select' }, [
       el('option', { value: '', text: '— Pick from treatment list (optional) —' }),
@@ -918,7 +1118,7 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
       serviceId = svc.id;
       mode = svc.pricingType || 'FIXED';
       nameIn.value = svc.name;
-      rateIn.value = paiseToInputString(resolveServiceRate(svc, vehSegment));
+      rateIn.value = paiseToInputString(resolveServiceRate(svc, currentSeg));
       if (!qtyIn.value || Number(qtyIn.value) <= 0) qtyIn.value = '1';
       syncModalFields();
       updatePreview();
@@ -1036,6 +1236,7 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
   function renderTreatmentsAndTotals() {
     clearNode(itemsArea);
     clearNode(totalsArea);
+    const activeSeg = vehMakeIn.value.trim() || vehModelIn.value.trim() || vehRegIn.value.trim() ? getActiveSegment() : '';
 
     if (items.length === 0) {
       itemsArea.appendChild(
@@ -1064,7 +1265,7 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
               {},
               items.map((it, idx) =>
                 el('tr', {}, [
-                  el('td', { style: 'font-weight: 500;', text: formatInvoiceItemName(it, vehSnap?.segment || '') }),
+                  el('td', { style: 'font-weight: 500;', text: formatInvoiceItemName(it, activeSeg) }),
                   el('td', { className: 'text-right tabular-nums', text: formatQtyLabel(it) }),
                   el('td', { className: 'text-right tabular-nums', text: formatRupees(it.rate) }),
                   el('td', { className: 'text-right tabular-nums muted-meta', text: formatLineDisc(it) }),
@@ -1157,7 +1358,7 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
   const saveInvBtn = el('button', {
     type: 'button',
     className: 'btn btn-primary',
-    text: 'Save Invoice Changes',
+    text: isEdit ? 'Save Invoice Changes' : 'Create Invoice',
   });
 
   saveInvBtn.addEventListener('click', async () => {
@@ -1167,6 +1368,13 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
       custNameIn.focus();
       return;
     }
+    const vehMake = vehMakeIn.value.trim();
+    const vehModel = vehModelIn.value.trim();
+    const vehReg = normalizeRegNo(vehRegIn.value);
+    const vehSeg = getActiveSegment();
+    const odometerSnapshot = vehOdometerIn.value.trim();
+    const hasVehicleDetails = Boolean(vehMake || vehModel || vehReg);
+
     if (items.length === 0) {
       toast('Add at least one treatment.', 'error');
       return;
@@ -1176,8 +1384,7 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
       toast('Flat discount cannot exceed subtotal.', 'error');
       return;
     }
-    const paidAmount = existingInv.paidAmount || 0;
-    if (totals.grandTotal < paidAmount) {
+    if (isEdit && totals.grandTotal < (existingInv.paidAmount || 0)) {
       toast('New total cannot be less than the amount already paid.', 'error');
       return;
     }
@@ -1190,689 +1397,24 @@ function renderSimpleInvoiceEdit(container, { existingInv, customers, services, 
       gstNo: custGstIn.value.trim().toUpperCase(),
       address: custAddressIn.value.trim(),
     };
-
-    await withSubmitLock(saveInvBtn, async () => {
-      try {
-        const role = getRoleLabel().toUpperCase();
-        const balance = totals.grandTotal - paidAmount;
-        const next = await db.update(
-          'invoices',
-          {
-            ...existingInv,
-            customerSnapshot: updatedCustomerSnapshot,
-            itemsSnapshot: items,
-            grossSubtotal,
-            lineDiscountTotal,
-            subtotal: totals.subtotal,
-            discountType,
-            discountValue,
-            discountAmount: totals.discountAmount,
-            taxableValue: totals.taxableValue,
-            taxMode,
-            taxRate,
-            taxAmount: totals.taxAmount,
-            roundOff: totals.roundOff,
-            grandTotal: totals.grandTotal,
-            paidAmount,
-            balance,
-            paymentStatus: getPaymentStatus({ grandTotal: totals.grandTotal, paidAmount }),
-          },
-          role,
-          existingInv.updatedAt
-        );
-        toast(`Invoice ${toPlainDocNumber(next.invoiceNo)} updated.`, 'success');
-        window.location.hash = `#/invoices/${next.id}`;
-      } catch (err) {
-        toast(`Could not save invoice: ${err.message}`, 'error');
-      }
-    });
-  });
-
-  renderTreatmentsAndTotals();
-
-  container.appendChild(
-    el('button', {
-      type: 'button',
-      className: 'detail-back',
-      text: '← Back to Invoice',
-      onClick: () => {
-        window.location.hash = `#/invoices/${existingInv.id}`;
-      },
-    })
-  );
-
-  // Card 1: Customer Details
-  container.appendChild(
-    el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header', style: 'flex-direction: column; align-items: flex-start; gap: 4px;' }, [
-        el('h2', { className: 'section-title', text: `Edit Invoice · ${toPlainDocNumber(existingInv.invoiceNo)}` }),
-        contextParts.length
-          ? el('p', { className: 'muted-meta', style: 'margin: 0;', text: contextParts.join(' · ') })
-          : null,
-      ]),
-      el('h3', { style: 'font-size: 14px; font-weight: 700; margin: 4px 0 12px;', text: 'Customer Details' }),
-      el('div', { className: 'form-grid' }, [
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Customer Name *' }), custNameIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Phone' }), custPhoneIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Email' }), custEmailIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'GST Number' }), custGstIn]),
-        el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Address' }), custAddressIn]),
-      ]),
-    ])
-  );
-
-  // Card 2: Treatments
-  container.appendChild(
-    el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header' }, [
-        el('h3', { className: 'section-title', text: 'Treatments' }),
-        el('button', {
-          type: 'button',
-          className: 'btn btn-secondary btn-sm',
-          text: '+ Add Treatment',
-          onClick: () => openTreatmentModal(null),
-        }),
-      ]),
-      itemsArea,
-    ])
-  );
-
-  // Card 3: Discount & Total
-  container.appendChild(
-    el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header' }, [
-        el('h3', { className: 'section-title', text: 'Discount & Total' }),
-      ]),
-      el(
-        'div',
-        {
-          style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; align-items: start;',
-        },
-        [
-          el('div', { style: 'display: flex; flex-direction: column; gap: 12px;' }, [
-            el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Invoice Discount' }), discountTypeSel]),
-            discountValWrap,
-            (existingInv.paidAmount || 0) > 0
-              ? el('p', {
-                  className: 'muted-meta',
-                  style: 'margin: 2px 0 0;',
-                  text: `Already paid: ${formatRupees(existingInv.paidAmount)}. New total cannot be lower than this amount.`,
-                })
-              : null,
-          ]),
-          totalsArea,
-        ]
-      ),
-      el('div', { style: 'display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-hairline);' }, [
-        el('button', {
-          type: 'button',
-          className: 'btn btn-secondary',
-          text: 'Cancel',
-          onClick: () => {
-            window.location.hash = `#/invoices/${existingInv.id}`;
-          },
-        }),
-        saveInvBtn,
-      ]),
-    ])
-  );
-}
-
-export async function renderInvoiceEditor(container, { invoiceId = null, query = {} } = {}) {
-  clearNode(container);
-  const isEdit = Boolean(invoiceId);
-
-  let [settings, customers, vehicles, services, existingInv, sourceJob] = await Promise.all([
-    db.get('settings', 1),
-    db.getAll('customers'),
-    db.getAll('vehicles'),
-    db.getAll('services'),
-    isEdit ? db.get('invoices', invoiceId) : Promise.resolve(null),
-    !isEdit && query.jobId ? db.get('jobs', Number(query.jobId)) : Promise.resolve(null),
-  ]);
-
-  if (isEdit && (!existingInv || existingInv.paymentStatus === 'VOID')) {
-    toast('This invoice cannot be edited.', 'error');
-    window.location.hash = '#/invoices';
-    return;
-  }
-
-  if (isEdit) {
-    renderSimpleInvoiceEdit(container, { existingInv, customers, services, settings });
-    return;
-  }
-
-  customers = customers.filter((c) => !c.isDeleted && c.isActive !== false).sort((a, b) => a.name.localeCompare(b.name));
-  const activeServices = services.filter((s) => !s.isDeleted && s.isActive !== false);
-
-  let items = [];
-  let selectedCustomerId = existingInv?.customerId || sourceJob?.customerId || Number(query.customerId) || (customers[0]?.id ?? 0);
-  let selectedVehicleId = existingInv?.vehicleId || sourceJob?.vehicleId || 0;
-
-  if (isEdit) {
-    items = (existingInv.itemsSnapshot || []).map((it) => ({ ...it }));
-  } else if (sourceJob) {
-    const jobItems = await db.queryByIndex('jobItems', 'jobId', sourceJob.id);
-    items = jobItems.map((it) => ({ ...it }));
-  }
-
-  const custSelect = el('select', { className: 'form-select' });
-  const vehSelect = el('select', { className: 'form-select' });
-
-  function syncCustomers() {
-    clearNode(custSelect);
-    custSelect.appendChild(el('option', { value: '', text: 'Select customer...' }));
-    for (const c of customers) {
-      custSelect.appendChild(el('option', { value: String(c.id), text: c.phone ? `${c.name} (${c.phone})` : c.name }));
-    }
-    custSelect.value = selectedCustomerId ? String(selectedCustomerId) : '';
-  }
-
-  function syncVehicles() {
-    clearNode(vehSelect);
-    const list = vehicles.filter((v) => v.customerId === Number(custSelect.value) && v.isActive !== false);
-    vehSelect.appendChild(el('option', { value: '', text: list.length ? 'Select vehicle...' : 'No vehicle registered' }));
-    for (const v of list) {
-      vehSelect.appendChild(
-        el('option', { value: String(v.id), text: `${v.make} ${v.model}${v.regNo ? ` (${v.regNo})` : ''}` })
-      );
-    }
-    if (selectedVehicleId && list.some((v) => v.id === selectedVehicleId)) {
-      vehSelect.value = String(selectedVehicleId);
-    } else if (list.length > 0) {
-      selectedVehicleId = list[0].id;
-      vehSelect.value = String(selectedVehicleId);
-    } else {
-      selectedVehicleId = 0;
-    }
-  }
-
-  custSelect.addEventListener('change', () => {
-    selectedCustomerId = Number(custSelect.value) || 0;
-    selectedVehicleId = 0;
-    syncVehicles();
-    if (typeof renderItemsAndTotals === 'function') renderItemsAndTotals();
-  });
-  vehSelect.addEventListener('change', () => {
-    selectedVehicleId = Number(vehSelect.value) || 0;
-    if (typeof renderItemsAndTotals === 'function') renderItemsAndTotals();
-  });
-
-  syncCustomers();
-  syncVehicles();
-
-  const invNoIn = el('input', {
-    type: 'text',
-    className: 'form-input mono',
-    placeholder: 'Auto (e.g. 2020)',
-    value: existingInv ? toPlainDocNumber(existingInv.invoiceNo) : '',
-  });
-  const jobNoIn = el('input', {
-    type: 'text',
-    className: 'form-input mono',
-    placeholder: 'e.g. 1611',
-    value: existingInv
-      ? toPlainDocNumber(existingInv.jobNoSnapshot)
-      : sourceJob
-        ? toPlainDocNumber(sourceJob.jobNo)
-        : '',
-  });
-  const invDateIn = el('input', {
-    type: 'date',
-    className: 'form-input',
-    value: existingInv?.invoiceDate || todayISODateIST(),
-  });
-  const discountTypeSel = el('select', { className: 'form-select' }, [
-    el('option', { value: 'NONE', text: 'No Discount' }),
-    el('option', { value: 'PERCENT', text: 'Percent (%)' }),
-    el('option', { value: 'FLAT', text: 'Flat Amount (₹)' }),
-  ]);
-  discountTypeSel.value = existingInv?.discountType || 'NONE';
-
-  const discountValIn = el('input', {
-    type: 'number',
-    className: 'form-input mono',
-    min: '0',
-    step: '0.01',
-    value:
-      existingInv?.discountType === 'FLAT'
-        ? paiseToInputString(existingInv.discountValue || 0)
-        : String(existingInv?.discountValue || 0),
-  });
-
-  const initialTaxMode = existingInv?.taxMode || settings?.taxMode || 'INCLUSIVE';
-  const initialTaxRate = initialTaxMode === 'NONE' ? 0 : (existingInv?.taxRate ?? settings?.taxRate ?? 18);
-
-  const taxRateIn = el('input', {
-    type: 'number',
-    className: 'form-input mono',
-    min: '0',
-    max: '28',
-    step: '0.5',
-    value: String(initialTaxRate),
-  });
-
-  const gstInclusiveCb = el('input', {
-    type: 'checkbox',
-    id: 'inv-gst-inclusive-cb',
-    checked: initialTaxMode === 'INCLUSIVE',
-  });
-  const gstInclusiveLabel = el('span', {
-    style: 'font-weight: 600;',
-    text: `Price list rates include ${initialTaxRate || 18}% GST`,
-  });
-  const gstInclusiveWrap = el(
-    'label',
-    {
-      for: 'inv-gst-inclusive-cb',
-      style: 'display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 40px; padding: 6px 10px; border: 1px solid var(--border-hairline); border-radius: var(--radius-sm); background: var(--bg-subtle);',
-    },
-    [gstInclusiveCb, gstInclusiveLabel]
-  );
-
-  function syncGstCheckboxLabel() {
-    const rate = Math.max(0, Number(taxRateIn.value || 0));
-    gstInclusiveCb.disabled = rate <= 0;
-    gstInclusiveLabel.textContent =
-      rate <= 0 ? 'No GST applied (0%)' : `Price list rates include ${rate}% GST`;
-  }
-  syncGstCheckboxLabel();
-
-  // Add Service / Treatment / Product bar (no Pricing Type dropdown; includes line-level discount)
-  let activeLineMode = 'FIXED';
-  const svcPicker = el('select', { className: 'form-select' }, [
-    el('option', { value: '', text: '— Select service / treatment / product or type custom —' }),
-    ...activeServices.map((s) => el('option', { value: String(s.id), text: `${s.name} — ${s.category || 'Other'}` })),
-  ]);
-  const lineNameIn = el('input', { type: 'text', className: 'form-input', placeholder: 'Service / treatment / product name' });
-  const lineHsnIn = el('input', {
-    type: 'text',
-    className: 'form-input mono',
-    value: settings?.defaultHsnSac || '998729',
-    placeholder: '998729',
-  });
-  const lineQtyLabel = el('label', { className: 'form-label', text: 'Qty *' });
-  const lineQtyIn = el('input', { type: 'number', className: 'form-input mono', min: '0.0001', step: '0.01', value: '1', placeholder: 'Qty' });
-  const lineRateIn = el('input', { type: 'number', className: 'form-input mono', min: '0', step: '0.01', placeholder: 'Rate (₹)' });
-
-  const lineDiscTypeSel = el('select', { className: 'form-select' }, [
-    el('option', { value: 'NONE', text: 'No Discount' }),
-    el('option', { value: 'PERCENT', text: 'Discount %' }),
-    el('option', { value: 'FLAT', text: 'Discount Amount (₹)' }),
-  ]);
-  const lineDiscValLabel = el('label', { className: 'form-label', text: 'Discount Value' });
-  const lineDiscValIn = el('input', {
-    type: 'number',
-    className: 'form-input mono',
-    min: '0',
-    step: '0.01',
-    placeholder: '0',
-    disabled: true,
-  });
-
-  const linePreview = el('div', {
-    style: 'display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline); font-size: 13px;',
-  });
-
-  function syncLineQtyAndDiscUI() {
-    const isSqft = activeLineMode === 'PER_SQFT';
-    lineQtyLabel.textContent = isSqft ? 'Area (Sq. Ft.) *' : 'Qty *';
-    lineQtyIn.placeholder = isSqft ? 'Sq. Ft.' : 'Qty';
-    const dType = lineDiscTypeSel.value;
-    if (dType === 'NONE') {
-      lineDiscValIn.disabled = true;
-      lineDiscValIn.value = '';
-      lineDiscValLabel.textContent = 'Discount Value';
-      lineDiscValIn.placeholder = '0';
-    } else if (dType === 'PERCENT') {
-      lineDiscValIn.disabled = false;
-      lineDiscValLabel.textContent = 'Discount (%)';
-      lineDiscValIn.placeholder = 'e.g. 10';
-    } else {
-      lineDiscValIn.disabled = false;
-      lineDiscValLabel.textContent = 'Discount Amount (₹)';
-      lineDiscValIn.placeholder = 'e.g. 500';
-    }
-  }
-
-  function updateLinePreview() {
-    clearNode(linePreview);
-    const ratePaise = parseRupeesToPaise(lineRateIn.value || '0') ?? 0;
-    const val = Math.max(0, Number(lineQtyIn.value || 0));
-    const isSqft = activeLineMode === 'PER_SQFT';
-    const qty = isSqft ? 1 : val;
-    const sqft = isSqft ? val : 0;
-    const dType = lineDiscTypeSel.value;
-    let dVal = 0;
-    if (dType === 'PERCENT') dVal = Math.min(100, Math.max(0, Number(lineDiscValIn.value || 0)));
-    if (dType === 'FLAT') dVal = parseRupeesToPaise(lineDiscValIn.value || '0') ?? 0;
-
-    const { grossAmount, discountAmount, amount } = calculateLineItemTotals({
-      pricingType: activeLineMode,
-      ratePaise,
-      qty,
-      sqft,
-      discountType: dType,
-      discountValue: dVal,
-    });
-    linePreview.appendChild(el('span', { className: 'muted-meta', text: `Gross: ${formatRupees(grossAmount)}` }));
-    if (discountAmount > 0) {
-      linePreview.appendChild(el('span', { style: 'color: var(--status-success); font-weight: 600;', text: `Discount: -${formatRupees(discountAmount)}` }));
-    }
-    linePreview.appendChild(el('span', { className: 'mono', style: 'font-weight: 700;', text: `Line Total: ${formatRupees(amount)}` }));
-  }
-
-  syncLineQtyAndDiscUI();
-  updateLinePreview();
-
-  svcPicker.addEventListener('change', () => {
-    const svc = activeServices.find((s) => String(s.id) === svcPicker.value);
-    if (!svc) {
-      activeLineMode = 'FIXED';
-      syncLineQtyAndDiscUI();
-      updateLinePreview();
-      return;
-    }
-    const veh = vehicles.find((v) => v.id === Number(vehSelect.value));
-    activeLineMode = svc.pricingType || 'FIXED';
-    lineNameIn.value = svc.name;
-    lineRateIn.value = paiseToInputString(resolveServiceRate(svc, veh?.segment || 'MEDIUM'));
-    lineQtyIn.value = '1';
-    syncLineQtyAndDiscUI();
-    updateLinePreview();
-  });
-
-  [lineQtyIn, lineRateIn, lineDiscValIn].forEach((n) => n.addEventListener('input', updateLinePreview));
-  lineDiscTypeSel.addEventListener('change', () => {
-    syncLineQtyAndDiscUI();
-    updateLinePreview();
-  });
-
-  const itemsArea = el('div');
-  const totalsArea = el('div');
-
-  function getComputedTotals() {
-    const grossSubtotal = items.reduce((s, it) => s + (it.grossAmount ?? it.amount ?? 0), 0);
-    const lineDiscountTotal = items.reduce((s, it) => s + (it.discountAmount || 0), 0);
-    const subtotal = items.reduce((s, it) => s + (it.amount || 0), 0);
-    const dType = discountTypeSel.value;
-    let dVal = 0;
-    if (dType === 'PERCENT') dVal = Math.min(100, Math.max(0, Number(discountValIn.value || 0)));
-    if (dType === 'FLAT') dVal = parseRupeesToPaise(discountValIn.value || '0') ?? 0;
-    const taxRate = Math.max(0, Number(taxRateIn.value || 0));
-    const taxMode = taxRate <= 0 ? 'NONE' : gstInclusiveCb.checked ? 'INCLUSIVE' : 'EXCLUSIVE';
-    return {
-      grossSubtotal,
-      lineDiscountTotal,
-      totals: calculateInvoiceTotals({ subtotal, discountType: dType, discountValue: dVal, taxMode, taxRate }),
-      discountType: dType,
-      discountValue: dVal,
-      taxMode,
-      taxRate,
-    };
-  }
-
-  function formatLineDiscCell(it) {
-    if (!it.discountAmount) return '—';
-    if (it.discountType === 'PERCENT') {
-      return `${it.discountValue}% (-${formatRupees(it.discountAmount)})`;
-    }
-    return `-${formatRupees(it.discountAmount)}`;
-  }
-
-  function renderItemsAndTotals() {
-    clearNode(itemsArea);
-    clearNode(totalsArea);
-
-    if (items.length === 0) {
-      itemsArea.appendChild(el('p', { className: 'muted-meta', style: 'margin: 0;', text: 'No line items yet. Add services, treatments, or products above.' }));
-    } else {
-      itemsArea.appendChild(
-        el('div', { className: 'table-wrap' }, [
-          el('table', { className: 'data-table' }, [
-            el('thead', {}, [
-              el('tr', {}, [
-                el('th', { text: 'Description' }),
-                el('th', { className: 'text-right', text: 'Qty / SqFt' }),
-                el('th', { className: 'text-right', text: 'Rate' }),
-                el('th', { className: 'text-right', text: 'Disc' }),
-                el('th', { className: 'text-right', text: 'Amount' }),
-                el('th', { className: 'text-right', text: 'Remove' }),
-              ]),
-            ]),
-            el(
-              'tbody',
-              {},
-              items.map((it, idx) => {
-                const selectedVeh = vehicles.find((v) => v.id === Number(vehSelect.value));
-                return el('tr', {}, [
-                  el('td', { style: 'font-weight: 500;', text: formatInvoiceItemName(it, selectedVeh?.segment || existingInv?.vehicleSnapshot?.segment || '') }),
-                  el('td', {
-                    className: 'text-right tabular-nums',
-                    text: it.pricingTypeSnapshot === 'PER_SQFT' ? `${it.sqft} sq ft` : String(it.qty || 1),
-                  }),
-                  el('td', { className: 'text-right tabular-nums', text: formatRupees(it.rate) }),
-                  el('td', {
-                    className: 'text-right tabular-nums muted-meta',
-                    text: formatLineDiscCell(it),
-                  }),
-                  el('td', { className: 'text-right tabular-nums', style: 'font-weight: 600;', text: formatRupees(it.amount) }),
-                  el('td', { className: 'text-right' }, [
-                    el('button', {
-                      type: 'button',
-                      className: 'btn btn-ghost btn-sm',
-                      style: 'color: var(--status-danger);',
-                      text: '×',
-                      onClick: () => {
-                        items.splice(idx, 1);
-                        renderItemsAndTotals();
-                      },
-                    }),
-                  ]),
-                ]);
-              })
-            ),
-          ]),
-        ])
-      );
-    }
-
-    const { grossSubtotal, lineDiscountTotal, totals, taxMode, taxRate } = getComputedTotals();
-    const hasAnyDiscount = lineDiscountTotal > 0 || totals.discountAmount > 0;
-    totalsArea.appendChild(
-      el('div', { className: 'totals-box' }, [
-        lineDiscountTotal > 0
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: 'Gross Amount' }),
-              el('span', { className: 'mono tabular-nums', text: formatRupees(grossSubtotal) }),
-            ])
-          : null,
-        lineDiscountTotal > 0
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: 'Line Discount' }),
-              el('span', { className: 'mono tabular-nums', text: `-${formatRupees(lineDiscountTotal)}` }),
-            ])
-          : null,
-        lineDiscountTotal === 0
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: 'Gross Amount' }),
-              el('span', { className: 'mono tabular-nums', text: formatRupees(totals.subtotal) }),
-            ])
-          : null,
-        totals.discountAmount > 0
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: 'Invoice Discount' }),
-              el('span', { className: 'mono tabular-nums', text: `-${formatRupees(totals.discountAmount)}` }),
-            ])
-          : null,
-        hasAnyDiscount
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: 'Discounted Amount' }),
-              el('span', { className: 'mono tabular-nums', text: formatRupees(totals.afterDiscount) }),
-            ])
-          : null,
-        taxMode !== 'NONE'
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: 'Taxable Value' }),
-              el('span', { className: 'mono tabular-nums', text: formatRupees(totals.taxableValue) }),
-            ])
-          : null,
-        taxMode !== 'NONE'
-          ? el('div', { className: 'totals-row' }, [
-              el('span', { text: `GST @ ${taxRate}% (${taxMode === 'INCLUSIVE' ? 'included' : 'added'})` }),
-              el('span', { className: 'mono tabular-nums', text: formatRupees(totals.taxAmount) }),
-            ])
-          : null,
-        totals.roundOff !== 0
-          ? el('div', { className: 'totals-row' }, [el('span', { text: 'Round-off' }), el('span', { className: 'mono tabular-nums', text: formatRupees(totals.roundOff) })])
-          : null,
-        el('div', { className: 'totals-row is-grand' }, [
-          el('span', { text: 'Grand Total' }),
-          el('span', { className: 'mono tabular-nums', text: formatRupees(totals.grandTotal) }),
-        ]),
-      ])
-    );
-  }
-
-  const addLineBtn = el('button', {
-    type: 'button',
-    className: 'btn btn-secondary',
-    text: '+ Add Line',
-    onClick: () => {
-      const name = lineNameIn.value.trim();
-      const mode = activeLineMode || 'FIXED';
-      const ratePaise = parseRupeesToPaise(lineRateIn.value);
-      const val = Number(lineQtyIn.value || 1);
-      if (!name) {
-        toast('Select or type a service/product name.', 'error');
-        return;
-      }
-      if (ratePaise === null) {
-        toast('Enter a valid rate.', 'error');
-        return;
-      }
-      if (!Number.isFinite(val) || val <= 0) {
-        toast(mode === 'PER_SQFT' ? 'Enter an area (sq. ft.) greater than 0.' : 'Enter a quantity greater than 0.', 'error');
-        return;
-      }
-      const isSqft = mode === 'PER_SQFT';
-      const qty = isSqft ? 1 : Math.max(1, Math.round(val));
-      const sqft = isSqft ? Math.round(val * 100) / 100 : 0;
-
-      const dType = lineDiscTypeSel.value;
-      let dVal = 0;
-      if (dType === 'PERCENT') {
-        const pct = Number(lineDiscValIn.value || 0);
-        if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-          toast('Discount % must be between 0 and 100.', 'error');
-          return;
+    const updatedVehicleSnapshot = hasVehicleDetails
+      ? {
+          ...snapVeh,
+          regNo: vehReg,
+          make: vehMake,
+          model: vehModel,
+          segment: vehSeg,
         }
-        dVal = pct;
-      } else if (dType === 'FLAT') {
-        const flatPaise = parseRupeesToPaise(lineDiscValIn.value || '0');
-        if (flatPaise === null) {
-          toast('Enter a valid discount amount.', 'error');
-          return;
-        }
-        dVal = flatPaise;
-      }
-
-      const { grossAmount, discountAmount, amount } = calculateLineItemTotals({
-        pricingType: mode,
-        ratePaise,
-        qty,
-        sqft,
-        discountType: dType,
-        discountValue: dVal,
-      });
-
-      if (dType === 'FLAT' && dVal > grossAmount) {
-        toast('Flat discount cannot exceed line gross value.', 'error');
-        return;
-      }
-
-      items.push({
-        serviceId: svcPicker.value ? Number(svcPicker.value) : null,
-        serviceNameSnapshot: name,
-        hsnSac: lineHsnIn.value.trim() || settings?.defaultHsnSac || '998729',
-        pricingTypeSnapshot: mode,
-        qty,
-        sqft,
-        rate: ratePaise,
-        grossAmount,
-        discountType: dType,
-        discountValue: dVal,
-        discountAmount,
-        amount,
-      });
-      svcPicker.value = '';
-      activeLineMode = 'FIXED';
-      lineNameIn.value = '';
-      lineHsnIn.value = settings?.defaultHsnSac || '998729';
-      lineRateIn.value = '';
-      lineQtyIn.value = '1';
-      lineDiscTypeSel.value = 'NONE';
-      syncLineQtyAndDiscUI();
-      updateLinePreview();
-      renderItemsAndTotals();
-    },
-  });
-
-  [discountTypeSel, discountValIn, taxRateIn].forEach((n) =>
-    n.addEventListener('input', () => {
-      syncGstCheckboxLabel();
-      renderItemsAndTotals();
-    })
-  );
-  gstInclusiveCb.addEventListener('change', renderItemsAndTotals);
-  renderItemsAndTotals();
-
-  const saveInvBtn = el('button', {
-    type: 'button',
-    className: 'btn btn-primary',
-    text: isEdit ? 'Save Invoice Changes' : 'Create Invoice',
-  });
-
-  saveInvBtn.addEventListener('click', async () => {
-    const cId = Number(custSelect.value);
-    if (!cId) {
-      toast('Select or add a customer.', 'error');
-      return;
-    }
-    if (items.length === 0) {
-      toast('Add at least one service, treatment, or product.', 'error');
-      return;
-    }
-    const { grossSubtotal, lineDiscountTotal, totals, discountType, discountValue, taxMode, taxRate } = getComputedTotals();
-    if (discountType === 'FLAT' && discountValue > totals.subtotal) {
-      toast('Flat discount cannot exceed subtotal.', 'error');
-      return;
-    }
-    if (isEdit && totals.grandTotal < (existingInv.paidAmount || 0)) {
-      toast('New total cannot be less than the amount already paid.', 'error');
-      return;
-    }
-
-    const customer = customers.find((c) => c.id === cId);
-    const vehicle = vehicles.find((v) => v.id === Number(vehSelect.value)) || null;
-
-    const customerSnapshot = {
-      name: customer?.name || '',
-      phone: customer?.phone || '',
-      email: customer?.email || '',
-      address: customer?.address || '',
-      gstNo: customer?.gstNo || '',
-    };
-    const vehicleSnapshot = vehicle
-      ? { regNo: vehicle.regNo || '', make: vehicle.make || '', model: vehicle.model || '', segment: vehicle.segment || '' }
       : null;
-    const enteredInvNo = invNoIn.value.trim();
-    const jobNoSnapshot = jobNoIn.value.trim();
-    const odometerSnapshot = existingInv?.odometerSnapshot || sourceJob?.odometer || '';
 
     await withSubmitLock(saveInvBtn, async () => {
       try {
         const role = getRoleLabel().toUpperCase();
+
+        if (vehMake && vehModel && saveToListCb.checked && !isKnownCarModel(vehMake, vehModel)) {
+          saveCustomCarModel({ make: vehMake, model: vehModel, segment: vehSeg });
+        }
+
         if (isEdit) {
           const paidAmount = existingInv.paidAmount || 0;
           const balance = totals.grandTotal - paidAmount;
@@ -1880,14 +1422,10 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
             'invoices',
             {
               ...existingInv,
-              invoiceNo: enteredInvNo || toPlainDocNumber(existingInv.invoiceNo) || existingInv.invoiceNo,
-              customerId: cId,
-              vehicleId: vehicle?.id || null,
-              invoiceDate: invDateIn.value,
-              customerSnapshot,
-              vehicleSnapshot,
-              jobNoSnapshot,
+              vehicleId: selectedVehicleId || existingInv.vehicleId || null,
               odometerSnapshot,
+              customerSnapshot: updatedCustomerSnapshot,
+              vehicleSnapshot: updatedVehicleSnapshot,
               itemsSnapshot: items,
               grossSubtotal,
               lineDiscountTotal,
@@ -1908,15 +1446,18 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
             role,
             existingInv.updatedAt
           );
-          toast(`Invoice ${next.invoiceNo} updated.`, 'success');
+          toast(`Invoice ${toPlainDocNumber(next.invoiceNo)} updated.`, 'success');
           window.location.hash = `#/invoices/${next.id}`;
-        } else {
-          const fyCode = getFinancialYearCode(invDateIn.value);
-          const now = new Date().toISOString();
-          const created = await db.runTransaction(['invoices', 'jobs', 'settings', 'auditLog'], 'readwrite', async (tx, req) => {
-            const allInvoices = await req(tx.objectStore('invoices').getAll());
-            const allJobs = await req(tx.objectStore('jobs').getAll());
+          return;
+        }
 
+        const fyCode = getFinancialYearCode(invoiceDate);
+        const now = new Date().toISOString();
+        const created = await db.runTransaction(
+          ['customers', 'vehicles', 'invoices', 'jobs', 'settings', 'auditLog'],
+          'readwrite',
+          async (tx, req) => {
+            const allInvoices = await req(tx.objectStore('invoices').getAll());
             if (sourceJob) {
               const prevJobInv = allInvoices.find(
                 (i) => i.jobId === sourceJob.id && (i.isDeleted || i.paymentStatus === 'VOID')
@@ -1928,58 +1469,75 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
               }
             }
 
-            if (enteredInvNo) {
-              const normInv = db.normalizeDocNoForCheck(enteredInvNo);
-              const invClash = allInvoices.find(
-                (i) => db.normalizeDocNoForCheck(i.invoiceNo) === normInv
-              );
-              if (invClash) {
-                const stateNote = invClash.isDeleted || invClash.paymentStatus === 'VOID' ? ' (deleted/voided)' : '';
-                throw new Error(
-                  `Invoice number "${enteredInvNo}" was already used${stateNote} and cannot be reused.`
-                );
-              }
+            let cId = selectedCustomerId || 0;
+            if (!cId) {
+              const custPayload = {
+                name: custName,
+                phone: updatedCustomerSnapshot.phone,
+                email: updatedCustomerSnapshot.email,
+                address: updatedCustomerSnapshot.address,
+                gstNo: updatedCustomerSnapshot.gstNo,
+                notes: '',
+                isActive: true,
+                isDeleted: false,
+                createdBy: role,
+                createdAt: now,
+                updatedAt: now,
+              };
+              cId = await req(tx.objectStore('customers').add(custPayload));
+              tx.objectStore('auditLog').add({
+                entity: 'customers',
+                entityId: cId,
+                action: 'CREATE',
+                oldValue: null,
+                newValue: { ...custPayload, id: cId },
+                by: role,
+                at: now,
+              });
             }
 
-            if (jobNoSnapshot) {
-              const normJob = db.normalizeDocNoForCheck(jobNoSnapshot);
-              const sourceJobNorm = sourceJob ? db.normalizeDocNoForCheck(sourceJob.jobNo) : '';
-              const invJobClash = allInvoices.find(
-                (i) => db.normalizeDocNoForCheck(i.jobNoSnapshot) === normJob
-              );
-              const jobRecClash = allJobs.find(
-                (j) =>
-                  db.normalizeDocNoForCheck(j.jobNo) === normJob &&
-                  (!sourceJob || j.id !== sourceJob.id)
-              );
-              if (invJobClash || (jobRecClash && normJob !== sourceJobNorm)) {
-                const isRetired =
-                  (invJobClash && (invJobClash.isDeleted || invJobClash.paymentStatus === 'VOID')) ||
-                  (jobRecClash && (jobRecClash.isDeleted || jobRecClash.status === 'CANCELLED'));
-                throw new Error(
-                  `Job number "${jobNoSnapshot}" was already used${isRetired ? ' (deleted/voided)' : ''} and cannot be reused.`
-                );
-              }
+            let vId = selectedVehicleId || null;
+            if (!vId && hasVehicleDetails && vehMake && vehModel) {
+              const vehPayload = {
+                customerId: cId,
+                regNo: vehReg,
+                make: vehMake,
+                model: vehModel,
+                segment: vehSeg,
+                color: '',
+                notes: '',
+                isActive: true,
+                createdBy: role,
+                createdAt: now,
+                updatedAt: now,
+              };
+              vId = await req(tx.objectStore('vehicles').add(vehPayload));
+              tx.objectStore('auditLog').add({
+                entity: 'vehicles',
+                entityId: vId,
+                action: 'CREATE',
+                oldValue: null,
+                newValue: { ...vehPayload, id: vId },
+                by: role,
+                at: now,
+              });
             }
 
-            const invoiceNo = enteredInvNo || (await db.nextDocNumberInTx(tx, 'invoice', fyCode));
-            if (enteredInvNo) {
-              await db.bumpCounterInTx(tx, 'invoice', fyCode, db.extractDocSeq(enteredInvNo));
-            }
-            if (jobNoSnapshot) {
-              await db.bumpCounterInTx(tx, 'job', fyCode, db.extractDocSeq(jobNoSnapshot));
+            const invoiceNo = await db.nextDocNumberInTx(tx, 'invoice', fyCode);
+            if (jobNoText) {
+              await db.bumpCounterInTx(tx, 'job', fyCode, db.extractDocSeq(jobNoText));
             }
 
             const payload = {
               invoiceNo,
               jobId: sourceJob?.id || null,
-              jobNoSnapshot,
+              jobNoSnapshot: jobNoText,
               odometerSnapshot,
               customerId: cId,
-              vehicleId: vehicle?.id || null,
-              invoiceDate: invDateIn.value,
-              customerSnapshot,
-              vehicleSnapshot,
+              vehicleId: vId,
+              invoiceDate,
+              customerSnapshot: updatedCustomerSnapshot,
+              vehicleSnapshot: updatedVehicleSnapshot,
               itemsSnapshot: items,
               grossSubtotal,
               lineDiscountTotal,
@@ -2020,15 +1578,17 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
               at: now,
             });
             return { ...payload, id };
-          });
-          toast(`Invoice ${created.invoiceNo} created.`, 'success');
-          window.location.hash = `#/invoices/${created.id}`;
-        }
+          }
+        );
+        toast(`Invoice ${toPlainDocNumber(created.invoiceNo)} created.`, 'success');
+        window.location.hash = `#/invoices/${created.id}`;
       } catch (err) {
         toast(`Could not save invoice: ${err.message}`, 'error');
       }
     });
   });
+
+  renderTreatmentsAndTotals();
 
   container.appendChild(
     el('button', {
@@ -2041,66 +1601,100 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
     })
   );
 
+  // Card 1: Customer Details
   container.appendChild(
     el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header' }, [
-        el('h2', { className: 'section-title', text: isEdit ? `Edit Invoice · ${existingInv.invoiceNo}` : sourceJob ? `Create Invoice from ${sourceJob.jobNo}` : 'Create Invoice' }),
+      el('div', { className: 'section-header', style: 'flex-direction: column; align-items: flex-start; gap: 4px;' }, [
+        el('h2', {
+          className: 'section-title',
+          text: isEdit
+            ? `Edit Invoice · ${toPlainDocNumber(existingInv.invoiceNo)}`
+            : sourceJob
+              ? `Create Invoice · Job ${toPlainDocNumber(sourceJob.jobNo)}`
+              : 'Create Invoice',
+        }),
+        contextParts.length
+          ? el('p', { className: 'muted-meta', style: 'margin: 0;', text: contextParts.join(' · ') })
+          : null,
       ]),
+      el('h3', { style: 'font-size: 14px; font-weight: 700; margin: 4px 0 12px;', text: 'Customer Details' }),
       el('div', { className: 'form-grid' }, [
-        el('div', { className: 'form-field' }, [
-          el('div', { style: 'display: flex; justify-content: space-between; align-items: center;' }, [
-            el('label', { className: 'form-label', text: 'Customer *' }),
-            el('button', {
-              type: 'button',
-              className: 'btn btn-ghost btn-sm',
-              text: '+ New Customer',
-              onClick: () =>
-                openCustomerModal({
-                  showNextStepBtn: false,
-                  onSaved: async (savedC, savedV) => {
-                    if (!savedC) return;
-                    customers = (await db.getAll('customers')).filter((c) => !c.isDeleted && c.isActive !== false);
-                    vehicles = await db.getAll('vehicles');
-                    selectedCustomerId = savedC.id;
-                    selectedVehicleId = savedV?.id || 0;
-                    syncCustomers();
-                    syncVehicles();
-                  },
-                }),
-            }),
-          ]),
-          custSelect,
-        ]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Vehicle' }), vehSelect]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Tax Invoice No' }), invNoIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Job No' }), jobNoIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Invoice Date' }), invDateIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'GST Rate (%)' }), taxRateIn]),
-        el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'GST Pricing Rule' }), gstInclusiveWrap]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Extra Invoice Discount' }), discountTypeSel]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Discount Value' }), discountValIn]),
+        !isEdit ? custPickerWrap : null,
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Customer Name *' }), custNameIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Phone' }), custPhoneIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Email' }), custEmailIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'GST Number' }), custGstIn]),
+        el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Address' }), custAddressIn]),
       ]),
     ])
   );
 
+  // Card 2: Vehicle Details
   container.appendChild(
     el('div', { className: 'surface-card' }, [
       el('div', { className: 'section-header' }, [
-        el('h3', { className: 'section-title', text: 'Services / Treatments / Products' }),
+        el('h3', { className: 'section-title', text: 'Vehicle Details' }),
       ]),
-      el('div', { className: 'form-grid', style: 'margin-bottom: 14px;' }, [
-        el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Catalog Item' }), svcPicker]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Description *' }), lineNameIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'HSN/SAC' }), lineHsnIn]),
-        el('div', { className: 'form-field' }, [lineQtyLabel, lineQtyIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Rate (₹) *' }), lineRateIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Discount Type' }), lineDiscTypeSel]),
-        el('div', { className: 'form-field' }, [lineDiscValLabel, lineDiscValIn]),
-        el('div', { className: 'form-field is-full', style: 'display: flex; flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;' }, [linePreview, addLineBtn]),
+      el('div', { className: 'form-grid' }, [
+        vehPickerWrap,
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Make' }), vehMakeIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Model' }), vehModelIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Registration No.' }), vehRegIn]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Segment' }),
+          vehSegmentSel,
+          vehSegHint,
+          saveToListRow,
+        ]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Odometer' }), vehOdometerIn]),
+        ...autoLists,
+      ]),
+    ])
+  );
+
+  // Card 3: Treatments
+  container.appendChild(
+    el('div', { className: 'surface-card' }, [
+      el('div', { className: 'section-header' }, [
+        el('h3', { className: 'section-title', text: 'Treatments' }),
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          text: '+ Add Treatment',
+          onClick: () => openTreatmentModal(null),
+        }),
       ]),
       itemsArea,
-      el('div', { style: 'display: flex; justify-content: flex-end; margin-top: 16px;' }, [totalsArea]),
-      el('div', { style: 'display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px;' }, [
+    ])
+  );
+
+  // Card 4: Discount & Total
+  container.appendChild(
+    el('div', { className: 'surface-card' }, [
+      el('div', { className: 'section-header' }, [
+        el('h3', { className: 'section-title', text: 'Discount & Total' }),
+      ]),
+      el(
+        'div',
+        {
+          style: 'display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; align-items: start;',
+        },
+        [
+          el('div', { style: 'display: flex; flex-direction: column; gap: 12px;' }, [
+            el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Invoice Discount' }), discountTypeSel]),
+            discountValWrap,
+            isEdit && (existingInv.paidAmount || 0) > 0
+              ? el('p', {
+                  className: 'muted-meta',
+                  style: 'margin: 2px 0 0;',
+                  text: `Already paid: ${formatRupees(existingInv.paidAmount)}. New total cannot be lower than this amount.`,
+                })
+              : null,
+          ]),
+          totalsArea,
+        ]
+      ),
+      el('div', { style: 'display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-hairline);' }, [
         el('button', {
           type: 'button',
           className: 'btn btn-secondary',
@@ -2113,6 +1707,46 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
       ]),
     ])
   );
+}
+
+export async function renderInvoiceEditor(container, { invoiceId = null, query = {} } = {}) {
+  clearNode(container);
+  const isEdit = Boolean(invoiceId);
+
+  const [settings, customers, vehicles, services, existingInv, sourceJob] = await Promise.all([
+    db.get('settings', 1),
+    db.getAll('customers'),
+    db.getAll('vehicles'),
+    db.getAll('services'),
+    isEdit ? db.get('invoices', invoiceId) : Promise.resolve(null),
+    !isEdit && query.jobId ? db.get('jobs', Number(query.jobId)) : Promise.resolve(null),
+  ]);
+
+  if (isEdit && (!existingInv || existingInv.paymentStatus === 'VOID')) {
+    toast('This invoice cannot be edited.', 'error');
+    window.location.hash = '#/invoices';
+    return;
+  }
+
+  let initialItems = [];
+  if (isEdit) {
+    initialItems = (existingInv.itemsSnapshot || []).map((it) => ({ ...it }));
+  } else if (sourceJob) {
+    const jobItems = await db.queryByIndex('jobItems', 'jobId', sourceJob.id);
+    initialItems = jobItems.map((it) => ({ ...it }));
+  }
+
+  renderSimpleInvoiceForm(container, {
+    isEdit,
+    existingInv,
+    sourceJob,
+    initialItems,
+    query,
+    customers,
+    vehicles,
+    services,
+    settings,
+  });
 }
 
 export async function renderInvoiceDetail(container, invoiceId, query = {}) {
@@ -2400,36 +2034,74 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
           const role = getRoleLabel().toUpperCase();
           const now = new Date().toISOString();
           const isSplitEntry = entries.length > 1;
-          for (const entry of entries) {
-            await db.add(
-              'payments',
-              {
-                invoiceId: inv.id,
+          await db.runTransaction(['payments', 'invoices', 'auditLog'], 'readwrite', async (tx, req) => {
+            const invStore = tx.objectStore('invoices');
+            const currentInv = await req(invStore.get(inv.id));
+            if (!currentInv) throw new Error('Invoice not found.');
+            if (currentInv.paymentStatus === 'VOID' || currentInv.isDeleted) {
+              throw new Error('Cannot record payment on a voided/deleted invoice.');
+            }
+            const curPaid = currentInv.paidAmount || 0;
+            const curBalance = currentInv.balance ?? ((currentInv.grandTotal || 0) - curPaid);
+            const curMax = isRefund ? curPaid : curBalance;
+            if (totalPaise > curMax) {
+              throw new Error(
+                isRefund
+                  ? `Refund exceeds current paid amount of ${formatRupees(curMax)}.`
+                  : `Payment exceeds current balance of ${formatRupees(curMax)}.`
+              );
+            }
+
+            const payStore = tx.objectStore('payments');
+            const auditStore = tx.objectStore('auditLog');
+            for (const entry of entries) {
+              const payPayload = {
+                invoiceId: currentInv.id,
                 mode: entry.mode,
                 amount: entry.amount,
                 upiRef: entry.upiRef,
                 paidAt: now,
                 type,
                 isSplit: isSplitEntry,
+                isRefund,
                 reason: reasonIn.value.trim(),
                 receivedBy: role,
-              },
-              role
-            );
-          }
-          const nextPaid = isRefund ? (inv.paidAmount || 0) - totalPaise : (inv.paidAmount || 0) + totalPaise;
-          const nextBalance = (inv.grandTotal || 0) - nextPaid;
-          await db.update(
-            'invoices',
-            {
-              ...inv,
+                createdBy: role,
+                createdAt: now,
+                updatedAt: now,
+              };
+              const payId = await req(payStore.add(payPayload));
+              auditStore.add({
+                entity: 'payments',
+                entityId: payId,
+                action: 'CREATE',
+                oldValue: null,
+                newValue: { ...payPayload, id: payId },
+                by: role,
+                at: now,
+              });
+            }
+
+            const nextPaid = isRefund ? curPaid - totalPaise : curPaid + totalPaise;
+            const nextBalance = (currentInv.grandTotal || 0) - nextPaid;
+            const nextInv = {
+              ...currentInv,
               paidAmount: nextPaid,
               balance: nextBalance,
-              paymentStatus: getPaymentStatus({ grandTotal: inv.grandTotal, paidAmount: nextPaid }),
-            },
-            role,
-            inv.updatedAt
-          );
+              paymentStatus: getPaymentStatus({ grandTotal: currentInv.grandTotal, paidAmount: nextPaid }),
+              updatedAt: now,
+            };
+            await req(invStore.put(nextInv));
+            auditStore.add({
+              entity: 'invoices',
+              entityId: currentInv.id,
+              action: 'UPDATE',
+              oldValue: currentInv,
+              newValue: nextInv,
+              by: role,
+              at: now,
+            });
+          });
           closeModal(true);
           toast(
             entries.length > 1
@@ -2605,7 +2277,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'PAN :' }), document.createTextNode(settings?.panNo ? ` ${settings.panNo}` : '')]),
       el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'GSTN :' }), document.createTextNode(settings?.gstNo ? ` ${settings.gstNo}` : '')]),
       el('div', { className: 'inv-doc-title', text: 'TAX INVOICE' }),
-      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Tax Invoice No :' }), document.createTextNode(toPlainDocNumber(inv.invoiceNo))]),
+      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Tax Invoice No : ' }), document.createTextNode(toPlainDocNumber(inv.invoiceNo))]),
       el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Job No : ' }), document.createTextNode(toPlainDocNumber(inv.jobNoSnapshot) || '-')]),
     ]),
 

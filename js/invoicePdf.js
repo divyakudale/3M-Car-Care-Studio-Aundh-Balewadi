@@ -129,7 +129,7 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   doc.setFontSize(11.25);
   doc.text('TAX INVOICE', CENTER_X, 178 + addrShift, { align: 'center' });
 
-  drawCenteredLabelVal(doc, CENTER_X, 203.5 + addrShift, 'Tax Invoice No :', toPlainDocNumber(inv.invoiceNo));
+  drawCenteredLabelVal(doc, CENTER_X, 203.5 + addrShift, 'Tax Invoice No : ', toPlainDocNumber(inv.invoiceNo));
   drawCenteredLabelVal(doc, CENTER_X, 217 + addrShift, 'Job No : ', toPlainDocNumber(inv.jobNoSnapshot) || '-');
 
   // 3. Two-Column Customer & Vehicle Block (exact right-column x = 426.2 from reference PDF)

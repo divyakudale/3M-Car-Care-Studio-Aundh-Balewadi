@@ -431,13 +431,61 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
 
         let saved;
         if (isEdit) {
-          saved = await db.update(
-            'vehicles',
-            { ...vehicle, ...check.data },
-            getRoleLabel().toUpperCase(),
-            vehicle.updatedAt
+          const role = getRoleLabel().toUpperCase();
+          const now = new Date().toISOString();
+          let updatedInvoicesCount = 0;
+          saved = await db.runTransaction(['vehicles', 'invoices', 'auditLog'], 'readwrite', async (tx, req) => {
+            const vehStore = tx.objectStore('vehicles');
+            const currentVeh = await req(vehStore.get(vehicle.id));
+            if (!currentVeh) throw new Error('Vehicle not found.');
+            const nextVeh = { ...currentVeh, ...check.data, updatedAt: now };
+            await req(vehStore.put(nextVeh));
+            tx.objectStore('auditLog').add({
+              entity: 'vehicles',
+              entityId: vehicle.id,
+              action: 'UPDATE',
+              oldValue: currentVeh,
+              newValue: nextVeh,
+              by: role,
+              at: now,
+            });
+
+            const invStore = tx.objectStore('invoices');
+            const allInvoices = await req(invStore.getAll());
+            const nextSnap = {
+              regNo: nextVeh.regNo || '',
+              make: nextVeh.make || '',
+              model: nextVeh.model || '',
+              segment: nextVeh.segment || '',
+            };
+            for (const inv of allInvoices) {
+              if (inv.vehicleId !== vehicle.id) continue;
+              if (inv.paymentStatus === 'VOID' || inv.isDeleted) continue;
+              const nextInv = {
+                ...inv,
+                vehicleSnapshot: { ...(inv.vehicleSnapshot || {}), ...nextSnap },
+                updatedAt: now,
+              };
+              await req(invStore.put(nextInv));
+              tx.objectStore('auditLog').add({
+                entity: 'invoices',
+                entityId: inv.id,
+                action: 'UPDATE',
+                oldValue: inv,
+                newValue: nextInv,
+                by: role,
+                at: now,
+              });
+              updatedInvoicesCount += 1;
+            }
+            return nextVeh;
+          });
+          toast(
+            updatedInvoicesCount > 0
+              ? `Vehicle updated across ${updatedInvoicesCount} invoice${updatedInvoicesCount === 1 ? '' : 's'} & linked jobs.`
+              : 'Vehicle updated.',
+            'success'
           );
-          toast('Vehicle updated.', 'success');
         } else {
           saved = await db.add('vehicles', check.data, getRoleLabel().toUpperCase());
           toast('Vehicle added.', 'success');

@@ -675,13 +675,61 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
         }
 
         if (isEdit) {
-          savedCustomer = await db.update(
-            'customers',
-            { ...customer, ...custCheck.data },
-            role,
-            customer.updatedAt
+          const now = new Date().toISOString();
+          let updatedInvoicesCount = 0;
+          savedCustomer = await db.runTransaction(['customers', 'invoices', 'auditLog'], 'readwrite', async (tx, req) => {
+            const custStore = tx.objectStore('customers');
+            const currentCust = await req(custStore.get(customer.id));
+            if (!currentCust) throw new Error('Customer not found.');
+            const nextCust = { ...currentCust, ...custCheck.data, updatedAt: now };
+            await req(custStore.put(nextCust));
+            tx.objectStore('auditLog').add({
+              entity: 'customers',
+              entityId: customer.id,
+              action: 'UPDATE',
+              oldValue: currentCust,
+              newValue: nextCust,
+              by: role,
+              at: now,
+            });
+
+            const invStore = tx.objectStore('invoices');
+            const allInvoices = await req(invStore.getAll());
+            const nextSnap = {
+              name: nextCust.name || '',
+              phone: nextCust.phone || '',
+              email: nextCust.email || '',
+              address: nextCust.address || '',
+              gstNo: nextCust.gstNo || '',
+            };
+            for (const inv of allInvoices) {
+              if (inv.customerId !== customer.id) continue;
+              if (inv.paymentStatus === 'VOID' || inv.isDeleted) continue;
+              const nextInv = {
+                ...inv,
+                customerSnapshot: { ...(inv.customerSnapshot || {}), ...nextSnap },
+                updatedAt: now,
+              };
+              await req(invStore.put(nextInv));
+              tx.objectStore('auditLog').add({
+                entity: 'invoices',
+                entityId: inv.id,
+                action: 'UPDATE',
+                oldValue: inv,
+                newValue: nextInv,
+                by: role,
+                at: now,
+              });
+              updatedInvoicesCount += 1;
+            }
+            return nextCust;
+          });
+          toast(
+            updatedInvoicesCount > 0
+              ? `Customer updated across ${updatedInvoicesCount} invoice${updatedInvoicesCount === 1 ? '' : 's'} & linked jobs.`
+              : 'Customer updated.',
+            'success'
           );
-          toast('Customer updated.', 'success');
         } else {
           savedCustomer = await db.add('customers', { ...custCheck.data, isDeleted: false }, role);
           savedVehicle = await db.add(
