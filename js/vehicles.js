@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import { getRoleLabel, isAdmin } from './auth.js';
 import { SEGMENTS, SEGMENT_LABELS, normalizeRegNo, normalizeSegment, validateVehicleInput } from './models.js';
-import { attachCarModelAutocomplete } from './carModels.js';
+import { attachCarModelAutocomplete, isKnownCarModel, saveCustomCarModel } from './carModels.js';
 import { el, clearNode, toast, openModal, closeModal, confirmDialog, withSubmitLock } from './ui.js';
 
 export async function findDuplicateActiveVehicle(regNo, excludeVehicleId = null) {
@@ -50,13 +50,30 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
     )
   );
   segmentSelect.value = initialSeg;
-  const segHint = el('div', { className: 'field-hint', text: 'Auto-fills from the Car Models – Segment PDF.' });
+  const segHint = el('div', { className: 'field-hint', text: 'Auto-fills from the vehicle list, or select manually.' });
+  const saveToListCb = el('input', { type: 'checkbox', checked: true });
+  const saveToListText = el('span', { text: 'Save this make & model to list for future invoices' });
+  const saveToListRow = el(
+    'label',
+    { className: 'checkbox-row', hidden: true, style: 'min-height: 32px; font-size: 13px; color: var(--text-secondary);' },
+    [saveToListCb, saveToListText]
+  );
+
   const autoLists = attachCarModelAutocomplete({
     makeInput,
     modelInput,
     onSegmentDetected: (detected) => {
       segmentSelect.value = detected;
       segHint.textContent = `Auto-selected segment: ${SEGMENT_LABELS[detected] || detected}`;
+    },
+    onUnknownCar: (isUnknown, make, model) => {
+      if (isUnknown) {
+        segHint.textContent = 'Not in vehicle list — pick the segment manually.';
+        saveToListText.textContent = `Save "${make} ${model}" to vehicle list`;
+        saveToListRow.hidden = false;
+      } else {
+        saveToListRow.hidden = true;
+      }
     },
   });
 
@@ -195,6 +212,13 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
           saved = await db.add('vehicles', check.data, getRoleLabel().toUpperCase());
           toast('Vehicle added.', 'success');
         }
+        if (saveToListCb.checked && !isKnownCarModel(check.data.make, check.data.model)) {
+          saveCustomCarModel({
+            make: check.data.make,
+            model: check.data.model,
+            segment: check.data.segment,
+          });
+        }
         closeModal(true);
         if (onSaved) await onSaved(saved);
       } catch (err) {
@@ -234,6 +258,7 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
         el('label', { className: 'form-label', text: 'Segment *' }),
         segmentSelect,
         segHint,
+        saveToListRow,
         errorNodes.segment,
       ]),
       ...autoLists,

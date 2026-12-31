@@ -35,6 +35,17 @@ export function formatSegmentLabel(seg) {
   return SEGMENT_LABELS[norm] || norm;
 }
 
+export function formatInvoiceItemName(item, vehicleSegment = '') {
+  const baseName = String(item?.serviceNameSnapshot || '').trim();
+  if (!baseName) return '';
+  if (/\s*[-–—]\s*(small|medium|large|x[\s-]?large|xl)\s*$/i.test(baseName)) {
+    return baseName;
+  }
+  const rawSeg = item?.segment || vehicleSegment;
+  if (!rawSeg) return baseName;
+  return `${baseName} - ${formatSegmentLabel(rawSeg)}`;
+}
+
 export const PRICING_TYPES = ['FIXED', 'PER_SQFT', 'PER_SEGMENT'];
 
 export const TAX_MODES = ['INCLUSIVE', 'EXCLUSIVE', 'NONE'];
@@ -565,7 +576,7 @@ export function buildInvoiceWhatsAppMessage(inv, settings = {}, formatters = {})
         : `, Disc -${fmtMoney(it.discountAmount)}`
       : '';
     lines.push(
-      `${idx + 1}. ${it.serviceNameSnapshot} (${qtyLabel} × ${fmtMoney(it.rate)}${discNote}) = *${fmtMoney(it.amount)}*`
+      `${idx + 1}. ${formatInvoiceItemName(it, inv.vehicleSnapshot?.segment)} (${qtyLabel} × ${fmtMoney(it.rate)}${discNote}) = *${fmtMoney(it.amount)}*`
     );
   });
 

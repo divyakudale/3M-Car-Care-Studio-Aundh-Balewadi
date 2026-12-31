@@ -4,7 +4,7 @@
 // invoices (2 pages naturally for 4+ items), and zero HTTP links or browser footers.
 import { jsPDF } from 'jspdf';
 import { formatDateIST } from './format.js';
-import { computeGstBreakup, toPlainDocNumber } from './models.js';
+import { computeGstBreakup, formatInvoiceItemName, toPlainDocNumber } from './models.js';
 import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
 const PAGE_W = 595.28;
@@ -221,7 +221,8 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   items.forEach((it) => {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10.5);
-    const descLines = doc.splitTextToSize(String(it.serviceNameSnapshot || ''), 132);
+    const displayName = formatInvoiceItemName(it, inv.vehicleSnapshot?.segment);
+    const descLines = doc.splitTextToSize(displayName, 132);
     const rowH = Math.max(24, descLines.length * 12.2 + 8.3);
 
     if (yTop + rowH > PAGE_H - 140) {
@@ -422,7 +423,8 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
       yTop = ensureSpace(yTop, rowH + 4);
       const midY = yTop + rowH / 2 + 3.4;
 
-      doc.text(String(p.type === 'REFUND' ? `${p.mode} (R)` : p.mode || ''), LEFT + 4, midY);
+      const modeText = String(p.mode || '').toUpperCase() === 'CASH' ? 'Cash' : String(p.mode || '');
+      doc.text(p.type === 'REFUND' ? `${modeText} (R)` : modeText, LEFT + 4, midY);
       if (p.upiRef) {
         doc.setFontSize(8.5);
         doc.text(String(p.upiRef), payCells[1].x + payCells[1].w / 2, midY, { align: 'center' });

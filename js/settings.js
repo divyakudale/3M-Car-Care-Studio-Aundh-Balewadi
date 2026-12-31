@@ -1,7 +1,22 @@
 // Admin-only Settings screen (Spec §8.9, §12).
 import * as db from './db.js';
 import { hashPin, isAdmin } from './auth.js';
-import { DEFAULT_INVOICE_START, DEFAULT_JOB_START, TAX_MODES, getFinancialYearCode, isValidPin } from './models.js';
+import {
+  DEFAULT_INVOICE_START,
+  DEFAULT_JOB_START,
+  SEGMENTS,
+  SEGMENT_LABELS,
+  TAX_MODES,
+  formatSegmentLabel,
+  getFinancialYearCode,
+  isValidPin,
+} from './models.js';
+import {
+  getCustomCarModels,
+  saveCustomCarModel,
+  removeCustomCarModel,
+  getAllCarCompanies,
+} from './carModels.js';
 import { el, clearNode, toast, withSubmitLock } from './ui.js';
 
 export async function renderSettings(container) {
@@ -321,6 +336,151 @@ export async function renderSettings(container) {
         ]),
       ]),
       el('div', { style: 'margin-top: 16px; display: flex; justify-content: flex-end;' }, [savePinsBtn]),
+    ])
+  );
+
+  // 4. Custom Vehicle Makes & Models
+  const customMakeList = el('datalist', { id: 'settings-custom-make-list' });
+  const customMakeIn = el('input', {
+    type: 'text',
+    className: 'form-input',
+    placeholder: 'e.g. MG, VinFast, Force',
+    list: 'settings-custom-make-list',
+  });
+  const customModelIn = el('input', {
+    type: 'text',
+    className: 'form-input',
+    placeholder: 'e.g. Windsor EV, VF7',
+  });
+  const customSegSel = el(
+    'select',
+    { className: 'form-select' },
+    SEGMENTS.map((s) => el('option', { value: s, text: SEGMENT_LABELS[s] || s, selected: s === 'MEDIUM' }))
+  );
+  customSegSel.value = 'MEDIUM';
+
+  const customListWrap = el('div', { style: 'margin-top: 16px;' });
+
+  function refreshCustomMakeOptions() {
+    clearNode(customMakeList);
+    for (const c of getAllCarCompanies()) {
+      customMakeList.appendChild(el('option', { value: c }));
+    }
+  }
+
+  function renderCustomCarsTable() {
+    refreshCustomMakeOptions();
+    clearNode(customListWrap);
+    const list = getCustomCarModels();
+    if (list.length === 0) {
+      customListWrap.appendChild(
+        el('p', {
+          className: 'muted-meta',
+          style: 'margin: 0;',
+          text: 'No custom makes or models added yet. Add any vehicle not found in the built-in list above.',
+        })
+      );
+      return;
+    }
+
+    customListWrap.appendChild(
+      el('div', { className: 'table-wrap' }, [
+        el('table', { className: 'data-table' }, [
+          el('thead', {}, [
+            el('tr', {}, [
+              el('th', { text: 'Make' }),
+              el('th', { text: 'Model' }),
+              el('th', { text: 'Segment' }),
+              el('th', { className: 'text-right', text: 'Action' }),
+            ]),
+          ]),
+          el(
+            'tbody',
+            {},
+            list.map((item) =>
+              el('tr', {}, [
+                el('td', { style: 'font-weight: 600;', text: item.make }),
+                el('td', { text: item.model }),
+                el('td', { text: formatSegmentLabel(item.segment) }),
+                el('td', { className: 'text-right' }, [
+                  el('button', {
+                    type: 'button',
+                    className: 'btn btn-ghost btn-sm',
+                    style: 'color: var(--status-danger);',
+                    text: 'Remove',
+                    onClick: () => {
+                      removeCustomCarModel(item.make, item.model);
+                      toast(`Removed "${item.make} ${item.model}" from custom list.`, 'success');
+                      renderCustomCarsTable();
+                    },
+                  }),
+                ]),
+              ])
+            )
+          ),
+        ]),
+      ])
+    );
+  }
+
+  const addCustomCarBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-primary',
+    text: '+ Add to List',
+    onClick: () => {
+      const make = customMakeIn.value.trim();
+      const model = customModelIn.value.trim();
+      if (!make || !model) {
+        toast('Enter both vehicle make and model.', 'error');
+        return;
+      }
+      const res = saveCustomCarModel({ make, model, segment: customSegSel.value });
+      if (!res.saved) {
+        toast(res.reason || 'Could not save vehicle.', 'error');
+        return;
+      }
+      customModelIn.value = '';
+      toast(
+        res.added
+          ? `Added "${res.entry.make} ${res.entry.model}" (${formatSegmentLabel(res.entry.segment)}).`
+          : `Updated "${res.entry.make} ${res.entry.model}" (${formatSegmentLabel(res.entry.segment)}).`,
+        'success'
+      );
+      renderCustomCarsTable();
+    },
+  });
+
+  renderCustomCarsTable();
+
+  container.appendChild(
+    el('div', { className: 'surface-card' }, [
+      el('div', { className: 'section-header' }, [
+        el('div', {}, [
+          el('h2', { className: 'section-title', text: 'Custom Vehicle Makes & Models' }),
+          el('p', {
+            className: 'muted-meta',
+            style: 'margin: 4px 0 0;',
+            text: 'Manually add makes and models not in the default list so they auto-fill with the right segment.',
+          }),
+        ]),
+      ]),
+      el('div', { className: 'form-grid' }, [
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Make *' }),
+          customMakeIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Model *' }),
+          customModelIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Segment *' }),
+          customSegSel,
+        ]),
+        customMakeList,
+      ]),
+      el('div', { style: 'margin-top: 14px; display: flex; justify-content: flex-end;' }, [addCustomCarBtn]),
+      customListWrap,
     ])
   );
 }

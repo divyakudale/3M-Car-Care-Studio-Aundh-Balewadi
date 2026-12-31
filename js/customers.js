@@ -10,7 +10,7 @@ import {
   validateCustomerInput,
   validateVehicleInput,
 } from './models.js';
-import { attachCarModelAutocomplete } from './carModels.js';
+import { attachCarModelAutocomplete, isKnownCarModel, saveCustomCarModel } from './carModels.js';
 import { formatDateIST, formatPhoneDisplay, formatRupees } from './format.js';
 import {
   el,
@@ -149,13 +149,30 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
     )
   );
   segmentSelect.value = 'MEDIUM';
-  const segHint = el('div', { className: 'field-hint', text: 'Auto-fills from the Car Models PDF.' });
+  const segHint = el('div', { className: 'field-hint', text: 'Auto-fills from the vehicle list, or select manually.' });
+  const saveToListCb = el('input', { type: 'checkbox', checked: true });
+  const saveToListText = el('span', { text: 'Save this make & model to list' });
+  const saveToListRow = el(
+    'label',
+    { className: 'checkbox-row', hidden: true, style: 'min-height: 32px; font-size: 13px; color: var(--text-secondary);' },
+    [saveToListCb, saveToListText]
+  );
+
   const autoLists = attachCarModelAutocomplete({
     makeInput,
     modelInput,
     onSegmentDetected: (detected) => {
       segmentSelect.value = detected;
       segHint.textContent = `Auto-selected: ${SEGMENT_LABELS[detected] || detected}`;
+    },
+    onUnknownCar: (isUnknown, make, model) => {
+      if (isUnknown) {
+        segHint.textContent = 'Not in vehicle list — pick the segment manually.';
+        saveToListText.textContent = `Save "${make} ${model}" to vehicle list`;
+        saveToListRow.hidden = false;
+      } else {
+        saveToListRow.hidden = true;
+      }
     },
   });
 
@@ -319,6 +336,13 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
             { ...vehCheck.data, customerId: savedCustomer.id },
             role
           );
+          if (saveToListCb.checked && !isKnownCarModel(vehCheck.data.make, vehCheck.data.model)) {
+            saveCustomCarModel({
+              make: vehCheck.data.make,
+              model: vehCheck.data.model,
+              segment: vehCheck.data.segment,
+            });
+          }
           toast(`Customer "${savedCustomer.name}" added.`, 'success');
         }
 
@@ -396,6 +420,7 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
         el('label', { className: 'form-label', text: 'Segment' }),
         segmentSelect,
         segHint,
+        saveToListRow,
       ]),
       ...autoLists
     );

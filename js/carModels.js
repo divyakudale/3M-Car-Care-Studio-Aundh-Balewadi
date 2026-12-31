@@ -317,42 +317,154 @@ export const CAR_MODELS_BY_COMPANY = {
 
 export const CAR_COMPANIES = Object.keys(CAR_MODELS_BY_COMPANY);
 
+const CUSTOM_CARS_STORAGE_KEY = 'studio_billing_custom_cars_v1';
+const VALID_SEGMENTS = ['SMALL', 'MEDIUM', 'LARGE', 'XLARGE'];
+
+function normalizeCustomSegment(seg) {
+  const key = String(seg || 'MEDIUM').trim().toUpperCase();
+  if (VALID_SEGMENTS.includes(key)) return key;
+  if (key === 'HATCHBACK') return 'SMALL';
+  if (key === 'SEDAN') return 'MEDIUM';
+  if (key === 'SUV') return 'LARGE';
+  if (key === 'LUXURY' || key === 'X-LARGE' || key === 'X LARGE') return 'XLARGE';
+  return 'MEDIUM';
+}
+
+export function getCustomCarModels() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_CARS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x) => x && typeof x.make === 'string' && x.make.trim() && typeof x.model === 'string' && x.model.trim())
+      .map((x) => ({
+        make: x.make.trim(),
+        model: x.model.trim(),
+        segment: normalizeCustomSegment(x.segment),
+      }))
+      .sort((a, b) => a.make.localeCompare(b.make) || a.model.localeCompare(b.model));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomCarModel({ make, model, segment = 'MEDIUM' }) {
+  const cleanMake = String(make || '').trim();
+  const cleanModel = String(model || '').trim();
+  const cleanSeg = normalizeCustomSegment(segment);
+  if (!cleanMake || !cleanModel) {
+    return { saved: false, reason: 'Make and model are required.' };
+  }
+
+  const current = getCustomCarModels();
+  const idx = current.findIndex(
+    (x) => x.make.toLowerCase() === cleanMake.toLowerCase() && x.model.toLowerCase() === cleanModel.toLowerCase()
+  );
+  const entry = { make: cleanMake, model: cleanModel, segment: cleanSeg };
+  let added = false;
+  if (idx >= 0) {
+    current[idx] = entry;
+  } else {
+    current.push(entry);
+    added = true;
+  }
+  try {
+    localStorage.setItem(CUSTOM_CARS_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    return { saved: false, reason: 'Browser storage unavailable.' };
+  }
+  return { saved: true, added, entry };
+}
+
+export function removeCustomCarModel(make, model) {
+  const normMake = String(make || '').trim().toLowerCase();
+  const normModel = String(model || '').trim().toLowerCase();
+  const next = getCustomCarModels().filter(
+    (x) => !(x.make.toLowerCase() === normMake && x.model.toLowerCase() === normModel)
+  );
+  try {
+    localStorage.setItem(CUSTOM_CARS_STORAGE_KEY, JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getAllCarCompanies() {
+  const seen = new Set(CAR_COMPANIES.map((c) => c.toLowerCase()));
+  const extra = [];
+  for (const item of getCustomCarModels()) {
+    const key = item.make.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      extra.push(item.make);
+    }
+  }
+  extra.sort((a, b) => a.localeCompare(b));
+  return [...CAR_COMPANIES, ...extra];
+}
+
 export function getModelsForCompany(company) {
   if (!company) return [];
-  const exact = CAR_MODELS_BY_COMPANY[company];
-  if (exact) return exact;
-  const key = CAR_COMPANIES.find((c) => c.toLowerCase() === company.trim().toLowerCase());
-  return key ? CAR_MODELS_BY_COMPANY[key] : [];
+  const normCompany = company.trim().toLowerCase();
+  const builtInKey = CAR_COMPANIES.find((c) => c.toLowerCase() === normCompany);
+  const builtInList = builtInKey ? CAR_MODELS_BY_COMPANY[builtInKey] : [];
+
+  const mergedMap = new Map();
+  for (const item of builtInList) {
+    mergedMap.set(item.model.toLowerCase(), { model: item.model, segment: item.segment });
+  }
+  for (const custom of getCustomCarModels()) {
+    if (custom.make.toLowerCase() === normCompany) {
+      mergedMap.set(custom.model.toLowerCase(), { model: custom.model, segment: custom.segment, isCustom: true });
+    }
+  }
+  return Array.from(mergedMap.values());
 }
 
 export function lookupSegmentForCar(make, model) {
   if (!make || !model) return null;
-  const models = getModelsForCompany(make);
+  const normMake = make.trim().toLowerCase();
   const normModel = model.trim().toLowerCase();
-  const match = models.find((m) => m.model.toLowerCase() === normModel);
+  const customMatch = getCustomCarModels().find(
+    (m) => m.make.toLowerCase() === normMake && m.model.toLowerCase() === normModel
+  );
+  if (customMatch) return customMatch.segment;
+
+  const builtInKey = CAR_COMPANIES.find((c) => c.toLowerCase() === normMake);
+  if (!builtInKey) return null;
+  const match = CAR_MODELS_BY_COMPANY[builtInKey].find((m) => m.model.toLowerCase() === normModel);
   return match ? match.segment : null;
 }
 
-// Attach <datalist> elements for company & model with auto-segment callback.
+export function isKnownCarModel(make, model) {
+  return lookupSegmentForCar(make, model) !== null;
+}
+
+// Attach <datalist> elements for company & model with auto-segment and unknown-car callbacks.
 let datalistCounter = 0;
-export function attachCarModelAutocomplete({ makeInput, modelInput, onSegmentDetected }) {
+export function attachCarModelAutocomplete({ makeInput, modelInput, onSegmentDetected, onUnknownCar }) {
   datalistCounter += 1;
   const makeListId = `car-make-list-${datalistCounter}`;
   const modelListId = `car-model-list-${datalistCounter}`;
 
   const makeList = document.createElement('datalist');
   makeList.id = makeListId;
-  for (const company of CAR_COMPANIES) {
-    const opt = document.createElement('option');
-    opt.value = company;
-    makeList.appendChild(opt);
-  }
-
   const modelList = document.createElement('datalist');
   modelList.id = modelListId;
 
   makeInput.setAttribute('list', makeListId);
   modelInput.setAttribute('list', modelListId);
+
+  function refreshMakes() {
+    while (makeList.firstChild) makeList.removeChild(makeList.firstChild);
+    for (const company of getAllCarCompanies()) {
+      const opt = document.createElement('option');
+      opt.value = company;
+      makeList.appendChild(opt);
+    }
+  }
 
   function refreshModels() {
     while (modelList.firstChild) modelList.removeChild(modelList.firstChild);
@@ -365,9 +477,14 @@ export function attachCarModelAutocomplete({ makeInput, modelInput, onSegmentDet
   }
 
   function checkAutoSegment() {
-    const seg = lookupSegmentForCar(makeInput.value, modelInput.value);
-    if (seg && typeof onSegmentDetected === 'function') {
-      onSegmentDetected(seg);
+    const make = makeInput.value.trim();
+    const model = modelInput.value.trim();
+    const seg = lookupSegmentForCar(make, model);
+    if (seg) {
+      if (typeof onSegmentDetected === 'function') onSegmentDetected(seg);
+      if (typeof onUnknownCar === 'function') onUnknownCar(false, make, model);
+    } else if (typeof onUnknownCar === 'function') {
+      onUnknownCar(Boolean(make && model), make, model);
     }
   }
 
@@ -382,6 +499,7 @@ export function attachCarModelAutocomplete({ makeInput, modelInput, onSegmentDet
   modelInput.addEventListener('input', checkAutoSegment);
   modelInput.addEventListener('change', checkAutoSegment);
 
+  refreshMakes();
   refreshModels();
   return [makeList, modelList];
 }

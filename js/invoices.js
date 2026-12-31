@@ -7,6 +7,7 @@ import {
   calculateInvoiceTotals,
   calculateLineItemTotals,
   computeGstBreakup,
+  formatInvoiceItemName,
   getFinancialYearCode,
   getPaymentStatus,
   parseRupeesToPaise,
@@ -688,9 +689,11 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
     selectedCustomerId = Number(custSelect.value) || 0;
     selectedVehicleId = 0;
     syncVehicles();
+    if (typeof renderItemsAndTotals === 'function') renderItemsAndTotals();
   });
   vehSelect.addEventListener('change', () => {
     selectedVehicleId = Number(vehSelect.value) || 0;
+    if (typeof renderItemsAndTotals === 'function') renderItemsAndTotals();
   });
 
   syncCustomers();
@@ -938,9 +941,10 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
             el(
               'tbody',
               {},
-              items.map((it, idx) =>
-                el('tr', {}, [
-                  el('td', { style: 'font-weight: 500;', text: it.serviceNameSnapshot }),
+              items.map((it, idx) => {
+                const selectedVeh = vehicles.find((v) => v.id === Number(vehSelect.value));
+                return el('tr', {}, [
+                  el('td', { style: 'font-weight: 500;', text: formatInvoiceItemName(it, selectedVeh?.segment || existingInv?.vehicleSnapshot?.segment || '') }),
                   el('td', {
                     className: 'text-right tabular-nums',
                     text: it.pricingTypeSnapshot === 'PER_SQFT' ? `${it.sqft} sq ft` : String(it.qty || 1),
@@ -963,8 +967,8 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
                       },
                     }),
                   ]),
-                ])
-              )
+                ]);
+              })
             ),
           ]),
         ])
@@ -1398,13 +1402,23 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     }
   }
 
+  function formatPayModeLabel(mode) {
+    const m = String(mode || '').toUpperCase();
+    if (m === 'CASH') return 'Cash';
+    if (m === 'UPI') return 'UPI';
+    return mode || '';
+  }
+
   function openPaymentModal(type = 'PAYMENT') {
     const isRefund = type === 'REFUND';
     const maxPaise = isRefund ? inv.paidAmount || 0 : inv.balance || 0;
     const modeSel = el('select', { className: 'form-select' }, [
       el('option', { value: 'CASH', text: 'Cash' }),
       el('option', { value: 'UPI', text: 'UPI' }),
+      el('option', { value: 'SPLIT_CASH_UPI', text: 'Split Payment (Cash + UPI)' }),
+      el('option', { value: 'SPLIT_UPI_CASH', text: 'Split Payment (UPI + Cash)' }),
     ]);
+
     const amtIn = el('input', {
       type: 'number',
       className: 'form-input mono',
@@ -1412,53 +1426,239 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       step: '0.01',
       value: paiseToInputString(maxPaise),
     });
-    const refIn = el('input', { type: 'text', className: 'form-input mono', placeholder: 'UPI reference / UTR (optional)' });
-    const reasonIn = el('input', { type: 'text', className: 'form-input', placeholder: 'Reason for refund' });
-    const errEl = el('div', { className: 'field-error' });
-    const refWrap = el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'UPI Reference (Optional)' }), refIn]);
-    refWrap.hidden = true;
-    modeSel.addEventListener('change', () => {
-      refWrap.hidden = modeSel.value !== 'UPI';
+    const amtWrap = el('div', { className: 'form-field' }, [
+      el('label', { className: 'form-label', text: `Amount (₹) — Max ${formatRupees(maxPaise)}` }),
+      amtIn,
+    ]);
+
+    // Split payment inputs
+    const splitCashIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '0.01',
+      step: '0.01',
+      placeholder: '0.00',
+    });
+    const splitUpiIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '0.01',
+      step: '0.01',
+      placeholder: '0.00',
     });
 
-    const saveBtn = el('button', { type: 'button', className: `btn ${isRefund ? 'btn-danger' : 'btn-primary'}`, text: isRefund ? 'Record Refund' : 'Save Payment' });
+    const fillCashBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: 'min-height: 24px; padding: 0 6px; font-size: 11.5px;',
+      text: 'Fill remaining',
+    });
+    const fillUpiBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: 'min-height: 24px; padding: 0 6px; font-size: 11.5px;',
+      text: 'Fill remaining',
+    });
+
+    const splitCashWrap = el('div', { className: 'form-field' }, [
+      el('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px;' }, [
+        el('label', { className: 'form-label', text: 'Cash Amount (₹) *' }),
+        fillCashBtn,
+      ]),
+      splitCashIn,
+    ]);
+    const splitUpiWrap = el('div', { className: 'form-field' }, [
+      el('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px;' }, [
+        el('label', { className: 'form-label', text: 'UPI Amount (₹) *' }),
+        fillUpiBtn,
+      ]),
+      splitUpiIn,
+    ]);
+
+    const splitContainer = el('div', { className: 'form-field is-full', hidden: true });
+    const splitFieldsGrid = el('div', { className: 'form-grid' });
+    const splitSummaryBox = el('div', { className: 'totals-box', style: 'max-width: none; margin-top: 12px;' });
+    splitContainer.appendChild(splitFieldsGrid);
+    splitContainer.appendChild(splitSummaryBox);
+
+    const refIn = el('input', { type: 'text', className: 'form-input mono', placeholder: 'UPI reference / UTR (optional)' });
+    const refWrap = el('div', { className: 'form-field is-full' }, [
+      el('label', { className: 'form-label', text: 'UPI Reference (Optional)' }),
+      refIn,
+    ]);
+    refWrap.hidden = true;
+
+    const reasonIn = el('input', { type: 'text', className: 'form-input', placeholder: 'Reason for refund' });
+    const errEl = el('div', { className: 'field-error' });
+
+    function isSplitMode() {
+      return modeSel.value === 'SPLIT_CASH_UPI' || modeSel.value === 'SPLIT_UPI_CASH';
+    }
+
+    function updateSplitSummary() {
+      clearNode(splitSummaryBox);
+      const cashPaise = Math.max(0, parseRupeesToPaise(splitCashIn.value || '0') ?? 0);
+      const upiPaise = Math.max(0, parseRupeesToPaise(splitUpiIn.value || '0') ?? 0);
+      const totalPaise = cashPaise + upiPaise;
+      const remainingPaise = maxPaise - totalPaise;
+      const overLimit = totalPaise > maxPaise;
+
+      const firstLabel = modeSel.value === 'SPLIT_UPI_CASH' ? 'UPI' : 'Cash';
+      const firstVal = modeSel.value === 'SPLIT_UPI_CASH' ? upiPaise : cashPaise;
+      const secondLabel = modeSel.value === 'SPLIT_UPI_CASH' ? 'Cash' : 'UPI';
+      const secondVal = modeSel.value === 'SPLIT_UPI_CASH' ? cashPaise : upiPaise;
+
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row' }, [
+          el('span', { text: firstLabel }),
+          el('span', { className: 'mono', text: formatRupees(firstVal) }),
+        ])
+      );
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row' }, [
+          el('span', { text: secondLabel }),
+          el('span', { className: 'mono', text: formatRupees(secondVal) }),
+        ])
+      );
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row is-grand' }, [
+          el('span', { text: isRefund ? 'Total Refund' : 'Total Paying' }),
+          el('span', {
+            className: 'mono',
+            style: overLimit ? 'color: var(--status-danger);' : '',
+            text: formatRupees(totalPaise),
+          }),
+        ])
+      );
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row muted-meta' }, [
+          el('span', { text: overLimit ? 'Exceeds max by' : isRefund ? 'Remaining paid' : 'Balance after payment' }),
+          el('span', {
+            className: 'mono',
+            style: overLimit ? 'color: var(--status-danger); font-weight: 600;' : '',
+            text: formatRupees(Math.abs(remainingPaise)),
+          }),
+        ])
+      );
+    }
+
+    function syncModeUI() {
+      const mode = modeSel.value;
+      const split = isSplitMode();
+      amtWrap.hidden = split;
+      splitContainer.hidden = !split;
+      refWrap.hidden = mode !== 'UPI' && !split;
+      if (split) {
+        clearNode(splitFieldsGrid);
+        if (mode === 'SPLIT_UPI_CASH') {
+          splitFieldsGrid.appendChild(splitUpiWrap);
+          splitFieldsGrid.appendChild(splitCashWrap);
+        } else {
+          splitFieldsGrid.appendChild(splitCashWrap);
+          splitFieldsGrid.appendChild(splitUpiWrap);
+        }
+        updateSplitSummary();
+      }
+      errEl.textContent = '';
+    }
+
+    fillCashBtn.addEventListener('click', () => {
+      const upiPaise = Math.max(0, parseRupeesToPaise(splitUpiIn.value || '0') ?? 0);
+      const rem = Math.max(0, maxPaise - upiPaise);
+      splitCashIn.value = paiseToInputString(rem);
+      updateSplitSummary();
+    });
+    fillUpiBtn.addEventListener('click', () => {
+      const cashPaise = Math.max(0, parseRupeesToPaise(splitCashIn.value || '0') ?? 0);
+      const rem = Math.max(0, maxPaise - cashPaise);
+      splitUpiIn.value = paiseToInputString(rem);
+      updateSplitSummary();
+    });
+
+    splitCashIn.addEventListener('input', updateSplitSummary);
+    splitUpiIn.addEventListener('input', updateSplitSummary);
+    modeSel.addEventListener('change', syncModeUI);
+    syncModeUI();
+
+    const saveBtn = el('button', {
+      type: 'button',
+      className: `btn ${isRefund ? 'btn-danger' : 'btn-primary'}`,
+      text: isRefund ? 'Record Refund' : 'Save Payment',
+    });
     saveBtn.addEventListener('click', async () => {
       errEl.textContent = '';
-      const amtPaise = parseRupeesToPaise(amtIn.value);
-      if (amtPaise === null || amtPaise <= 0) {
-        errEl.textContent = 'Enter a valid amount greater than 0.';
-        return;
-      }
-      if (amtPaise > maxPaise) {
-        errEl.textContent = isRefund
-          ? `Refund exceeds paid amount of ${formatRupees(maxPaise)}.`
-          : `Amount exceeds balance of ${formatRupees(maxPaise)}.`;
-        return;
-      }
       if (isRefund && !reasonIn.value.trim()) {
         errEl.textContent = 'Enter a reason for the refund.';
         return;
+      }
+
+      let entries = [];
+      let totalPaise = 0;
+
+      if (isSplitMode()) {
+        const cashPaise = parseRupeesToPaise(splitCashIn.value || '');
+        const upiPaise = parseRupeesToPaise(splitUpiIn.value || '');
+        if (cashPaise === null || cashPaise <= 0) {
+          errEl.textContent = 'Enter a Cash amount greater than 0 (or switch to plain UPI).';
+          return;
+        }
+        if (upiPaise === null || upiPaise <= 0) {
+          errEl.textContent = 'Enter a UPI amount greater than 0 (or switch to plain Cash).';
+          return;
+        }
+        totalPaise = cashPaise + upiPaise;
+        if (totalPaise > maxPaise) {
+          errEl.textContent = isRefund
+            ? `Split refund (${formatRupees(totalPaise)}) exceeds paid amount of ${formatRupees(maxPaise)}.`
+            : `Split total (${formatRupees(totalPaise)}) exceeds balance of ${formatRupees(maxPaise)}.`;
+          return;
+        }
+        const cashEntry = { mode: 'CASH', amount: cashPaise, upiRef: '' };
+        const upiEntry = { mode: 'UPI', amount: upiPaise, upiRef: refIn.value.trim() };
+        entries = modeSel.value === 'SPLIT_UPI_CASH' ? [upiEntry, cashEntry] : [cashEntry, upiEntry];
+      } else {
+        const amtPaise = parseRupeesToPaise(amtIn.value);
+        if (amtPaise === null || amtPaise <= 0) {
+          errEl.textContent = 'Enter a valid amount greater than 0.';
+          return;
+        }
+        if (amtPaise > maxPaise) {
+          errEl.textContent = isRefund
+            ? `Refund exceeds paid amount of ${formatRupees(maxPaise)}.`
+            : `Amount exceeds balance of ${formatRupees(maxPaise)}.`;
+          return;
+        }
+        totalPaise = amtPaise;
+        entries = [
+          {
+            mode: modeSel.value,
+            amount: amtPaise,
+            upiRef: modeSel.value === 'UPI' ? refIn.value.trim() : '',
+          },
+        ];
       }
 
       await withSubmitLock(saveBtn, async () => {
         try {
           const role = getRoleLabel().toUpperCase();
           const now = new Date().toISOString();
-          await db.add(
-            'payments',
-            {
-              invoiceId: inv.id,
-              mode: modeSel.value,
-              amount: amtPaise,
-              upiRef: refIn.value.trim(),
-              paidAt: now,
-              type,
-              reason: reasonIn.value.trim(),
-              receivedBy: role,
-            },
-            role
-          );
-          const nextPaid = isRefund ? (inv.paidAmount || 0) - amtPaise : (inv.paidAmount || 0) + amtPaise;
+          for (const entry of entries) {
+            await db.add(
+              'payments',
+              {
+                invoiceId: inv.id,
+                mode: entry.mode,
+                amount: entry.amount,
+                upiRef: entry.upiRef,
+                paidAt: now,
+                type,
+                reason: reasonIn.value.trim(),
+                receivedBy: role,
+              },
+              role
+            );
+          }
+          const nextPaid = isRefund ? (inv.paidAmount || 0) - totalPaise : (inv.paidAmount || 0) + totalPaise;
           const nextBalance = (inv.grandTotal || 0) - nextPaid;
           await db.update(
             'invoices',
@@ -1472,7 +1672,16 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
             inv.updatedAt
           );
           closeModal(true);
-          toast(isRefund ? 'Refund recorded.' : 'Payment recorded.', 'success');
+          toast(
+            entries.length > 1
+              ? isRefund
+                ? 'Split refund recorded.'
+                : 'Split payment recorded.'
+              : isRefund
+              ? 'Refund recorded.'
+              : 'Payment recorded.',
+            'success'
+          );
           renderInvoiceDetail(container, invoiceId);
         } catch (err) {
           toast(`Could not save payment: ${err.message}`, 'error');
@@ -1483,8 +1692,9 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     openModal({
       title: isRefund ? `Refund · ${inv.invoiceNo}` : `Record Payment · ${inv.invoiceNo}`,
       body: el('div', { className: 'form-grid' }, [
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Mode' }), modeSel]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: `Amount (₹) — Max ${formatRupees(maxPaise)}` }), amtIn]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Payment Option' }), modeSel]),
+        amtWrap,
+        splitContainer,
         refWrap,
         isRefund ? el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Reason *' }), reasonIn]) : null,
         el('div', { className: 'form-field is-full' }, [errEl]),
@@ -1692,7 +1902,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 : `Rs.${fmtPlain(it.discountAmount)}`
               : '0.00';
             return el('tr', {}, [
-              el('td', { className: 'text-left', text: it.serviceNameSnapshot }),
+              el('td', { className: 'text-left', text: formatInvoiceItemName(it, inv.vehicleSnapshot?.segment) }),
               el('td', { className: 'text-center', text: it.hsnSac || defaultHsn }),
               el('td', { className: `text-center ${isDec ? 'is-qty-decimal' : ''}`, text: qtyDisplay }),
               el('td', { className: 'text-center', text: fmtPlain(it.rate) }),
@@ -1839,8 +2049,9 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 const nameClean = String(inv.customerSnapshot?.name || '')
                   .replace(/^(Mr\.|Mrs\.|Ms\.)\s*/i, '')
                   .replace(/\.$/, '');
+                const modeLabel = formatPayModeLabel(p.mode);
                 return el('tr', {}, [
-                  el('td', { className: 'text-left', text: p.type === 'REFUND' ? `${p.mode} (R)` : p.mode }),
+                  el('td', { className: 'text-left', text: p.type === 'REFUND' ? `${modeLabel} (R)` : modeLabel }),
                   el('td', { className: 'text-center', text: p.upiRef || '' }),
                   el('td', {
                     className: 'text-center',
