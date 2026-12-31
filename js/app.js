@@ -78,8 +78,12 @@ function renderShell() {
 
   const visibleNav = getVisibleNavItems();
   const topTitle = ui.el('h1', { className: 'topbar-title', text: 'Dashboard' });
+  const topTitleGroup = ui.el('div', { className: 'topbar-title-group' }, [
+    ui.el('div', { className: 'brand-mark-sm topbar-mark', text: '3M' }),
+    topTitle,
+  ]);
   const topActions = ui.el('div', { className: 'topbar-actions' }, [
-    ui.el('span', { className: 'muted-meta hide-mobile', text: `Role: ${auth.getRoleLabel()}` }),
+    ui.el('span', { className: 'topbar-role hide-mobile', text: auth.getRoleLabel() }),
     ui.el('button', {
       type: 'button',
       className: 'btn btn-secondary btn-sm mobile-only',
@@ -107,8 +111,11 @@ function renderShell() {
   const shell = ui.el('div', { className: 'app-shell' }, [
     ui.el('aside', { className: 'sidebar' }, [
       ui.el('div', { className: 'sidebar-brand' }, [
-        ui.el('p', { className: 'sidebar-brand-title', text: 'Studio Billing' }),
-        ui.el('p', { className: 'sidebar-brand-sub', text: '3M Car Care · Aundh-Balewadi' }),
+        ui.el('div', { className: 'brand-mark-sm', text: '3M' }),
+        ui.el('div', { className: 'sidebar-brand-text' }, [
+          ui.el('p', { className: 'sidebar-brand-title', text: 'Studio Billing' }),
+          ui.el('p', { className: 'sidebar-brand-sub', text: '3M Car Care · Aundh-Balewadi' }),
+        ]),
       ]),
       ui.el('nav', { className: 'sidebar-nav', 'aria-label': 'Primary navigation' }, sidebarLinks),
       ui.el('div', { className: 'sidebar-footer' }, [
@@ -122,7 +129,7 @@ function renderShell() {
       ]),
     ]),
     ui.el('div', { className: 'main-column' }, [
-      ui.el('header', { className: 'topbar' }, [topTitle, topActions]),
+      ui.el('header', { className: 'topbar' }, [topTitleGroup, topActions]),
       pageContent,
     ]),
     ui.el('nav', { className: 'bottom-nav', 'aria-label': 'Mobile navigation' }, bottomLinks),
