@@ -934,6 +934,10 @@ a {
   min-width: 0;
 }
 
+.form-field[hidden] {
+  display: none;
+}
+
 .form-field.is-full {
   grid-column: 1 / -1;
 }
@@ -1187,6 +1191,216 @@ a {
   gap: 10px;
   background: #f8fafc;
   flex-shrink: 0;
+}
+
+/* Duplicate Phone Confirmation Dialog */
+.dup-alert-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin-bottom: 14px;
+}
+
+.dup-alert-icon {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  margin-top: 1px;
+}
+
+.dup-section-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 0 0 8px;
+}
+
+.dup-record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.dup-record-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: #f8fafc;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.dup-record-card.is-selectable {
+  cursor: pointer;
+}
+
+.dup-record-card.is-selected {
+  border-color: var(--text-primary);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--text-primary);
+}
+
+.dup-record-radio {
+  margin-top: 3px;
+  accent-color: var(--brand-red);
+  flex-shrink: 0;
+}
+
+.dup-record-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.dup-record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.dup-record-name {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.dup-record-phone {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.dup-record-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.dup-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dup-choice-card {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  cursor: pointer;
+  font-family: inherit;
+  color: inherit;
+  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.dup-choice-card:hover {
+  border-color: #64748b;
+  background: #f8fafc;
+}
+
+.dup-choice-card:focus-visible {
+  outline: 2px solid var(--brand-red);
+  outline-offset: 2px;
+}
+
+.dup-choice-card.is-primary {
+  border-color: rgba(208, 0, 0, 0.35);
+  background: #fff7f7;
+}
+
+.dup-choice-card.is-primary:hover {
+  border-color: var(--brand-red);
+  background: #fef2f2;
+}
+
+.dup-choice-icon {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: #f1f5f9;
+  color: var(--text-primary);
+  margin-top: 1px;
+}
+
+.dup-choice-card.is-primary .dup-choice-icon {
+  background: var(--brand-red);
+  color: #ffffff;
+}
+
+.dup-choice-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.dup-choice-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dup-choice-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.dup-choice-tag {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--brand-red);
+  background: rgba(208, 0, 0, 0.08);
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.dup-choice-desc {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.dup-choice-arrow {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 16px;
+  align-self: center;
+  transition: transform var(--transition-fast), color var(--transition-fast);
+}
+
+.dup-choice-card:hover .dup-choice-arrow {
+  color: var(--text-primary);
+  transform: translateX(2px);
 }
 
 /* Toasts */

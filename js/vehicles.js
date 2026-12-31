@@ -3,13 +3,237 @@ import * as db from './db.js';
 import { getRoleLabel, isAdmin } from './auth.js';
 import { SEGMENTS, SEGMENT_LABELS, normalizeRegNo, normalizeSegment, validateVehicleInput } from './models.js';
 import { attachCarModelAutocomplete, isKnownCarModel, saveCustomCarModel } from './carModels.js';
+import { formatPhoneDisplay } from './format.js';
 import { el, clearNode, toast, openModal, closeModal, confirmDialog, withSubmitLock } from './ui.js';
 
-export async function findDuplicateActiveVehicle(regNo, excludeVehicleId = null) {
+export function createDialogSvgIcon(pathData) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '17');
+  svg.setAttribute('height', '17');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', pathData);
+  svg.appendChild(path);
+  return svg;
+}
+
+export async function findDuplicateActiveVehicles(regNo, excludeVehicleId = null) {
   const normalized = normalizeRegNo(regNo);
-  if (!normalized) return null;
+  if (!normalized) return [];
   const matches = await db.queryByIndex('vehicles', 'regNo', normalized);
-  return matches.find((v) => v.isActive !== false && v.id !== excludeVehicleId) || null;
+  return matches
+    .filter((v) => v.isActive !== false && v.id !== excludeVehicleId)
+    .sort((a, b) => b.id - a.id);
+}
+
+export async function findDuplicateActiveVehicle(regNo, excludeVehicleId = null) {
+  const list = await findDuplicateActiveVehicles(regNo, excludeVehicleId);
+  return list[0] || null;
+}
+
+export function openDuplicateVehicleDialog({
+  regNo,
+  matches,
+  ownersById,
+  context = 'vehicle',
+}) {
+  return new Promise((resolve) => {
+    const overlay = el('div', { className: 'modal-root', style: 'z-index: 70;' });
+    let selectedVehicle = matches[0];
+    const hasMultiple = matches.length > 1;
+
+    const cleanup = (result) => {
+      document.removeEventListener('keydown', onEsc);
+      overlay.remove();
+      resolve(result);
+    };
+
+    const onEsc = (e) => {
+      if (e.key === 'Escape') cleanup({ action: 'cancel' });
+    };
+    document.addEventListener('keydown', onEsc);
+
+    const recordNodes = [];
+    const useExistingDescEl = el('div', { className: 'dup-choice-desc' });
+
+    function syncSelectedLabels() {
+      const owner = ownersById.get(selectedVehicle.customerId) || null;
+      const ownerLabel = owner?.name || 'the existing owner';
+      const vehLabel = `${selectedVehicle.make} ${selectedVehicle.model}`.trim();
+      useExistingDescEl.textContent = `Use ${ownerLabel}'s existing ${vehLabel} (${selectedVehicle.regNo}) record without creating a duplicate.`;
+      recordNodes.forEach(({ card, radio, veh }) => {
+        const active = veh.id === selectedVehicle.id;
+        card.classList.toggle('is-selected', hasMultiple && active);
+        if (radio) radio.checked = active;
+      });
+    }
+
+    const recordList = el(
+      'div',
+      { className: 'dup-record-list' },
+      matches.map((veh) => {
+        const owner = ownersById.get(veh.customerId) || null;
+        const ownerParts = [owner?.name || 'Unknown customer'];
+        if (owner?.phone) ownerParts.push(formatPhoneDisplay(owner.phone));
+        const subParts = [`Owner: ${ownerParts.join(' · ')}`];
+        if (veh.segment) subParts.push(SEGMENT_LABELS[veh.segment] || veh.segment);
+
+        const radio = hasMultiple
+          ? el('input', {
+              type: 'radio',
+              name: 'dup-existing-vehicle',
+              className: 'dup-record-radio',
+              checked: veh.id === selectedVehicle.id,
+            })
+          : null;
+
+        const card = el(
+          'div',
+          {
+            className: `dup-record-card${hasMultiple ? ' is-selectable' : ''}`,
+            onClick: hasMultiple
+              ? () => {
+                  selectedVehicle = veh;
+                  syncSelectedLabels();
+                }
+              : null,
+          },
+          [
+            radio,
+            el('div', { className: 'dup-record-meta' }, [
+              el('div', { className: 'dup-record-head' }, [
+                el('span', { className: 'dup-record-name', text: `${veh.make} ${veh.model}`.trim() || 'Vehicle' }),
+                el('span', { className: 'dup-record-phone mono', text: veh.regNo }),
+              ]),
+              el('div', { className: 'dup-record-sub', text: subParts.join(' · ') }),
+            ]),
+          ]
+        );
+        recordNodes.push({ card, radio, veh });
+        return card;
+      })
+    );
+
+    const saveAnywayTitle =
+      context === 'new_customer'
+        ? 'Create new customer & vehicle anyway'
+        : 'Save vehicle with this number anyway';
+    const saveAnywayDesc =
+      context === 'new_customer'
+        ? `Register this new customer and vehicle using ${regNo} even though an active record already has this plate.`
+        : `Keep saving this vehicle record with ${regNo} alongside the existing record.`;
+
+    const choices = [
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'dup-choice-card is-primary',
+          onClick: () =>
+            cleanup({
+              action: 'use_existing',
+              vehicle: selectedVehicle,
+              owner: ownersById.get(selectedVehicle.customerId) || null,
+            }),
+        },
+        [
+          el('span', { className: 'dup-choice-icon' }, [
+            createDialogSvgIcon('M19 17h2l.64-2.54a6 6 0 0 0-5.82-7.46H8.18a6 6 0 0 0-5.82 7.46L3 17h2M7 17h10'),
+          ]),
+          el('div', { className: 'dup-choice-body' }, [
+            el('div', { className: 'dup-choice-title-row' }, [
+              el('span', { className: 'dup-choice-title', text: 'Go with existing record' }),
+              el('span', { className: 'dup-choice-tag', text: 'Recommended' }),
+            ]),
+            useExistingDescEl,
+          ]),
+          el('span', { className: 'dup-choice-arrow', 'aria-hidden': 'true', text: '›' }),
+        ]
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'dup-choice-card',
+          onClick: () => cleanup({ action: 'save_anyway' }),
+        },
+        [
+          el('span', { className: 'dup-choice-icon' }, [
+            createDialogSvgIcon('M12 5v14M5 12h14'),
+          ]),
+          el('div', { className: 'dup-choice-body' }, [
+            el('div', { className: 'dup-choice-title-row' }, [
+              el('span', { className: 'dup-choice-title', text: saveAnywayTitle }),
+            ]),
+            el('div', { className: 'dup-choice-desc', text: saveAnywayDesc }),
+          ]),
+          el('span', { className: 'dup-choice-arrow', 'aria-hidden': 'true', text: '›' }),
+        ]
+      ),
+    ];
+
+    syncSelectedLabels();
+
+    const alertText =
+      matches.length === 1
+        ? `The vehicle number ${regNo} is already registered to an existing active vehicle. How would you like to proceed?`
+        : `The vehicle number ${regNo} is already shared by ${matches.length} active vehicle records. Select one below and choose how to proceed.`;
+
+    const dialog = el(
+      'div',
+      {
+        className: 'modal-dialog',
+        role: 'dialog',
+        'aria-modal': 'true',
+        style: 'max-width: 520px;',
+      },
+      [
+        el('div', { className: 'modal-header' }, [
+          el('h2', { className: 'modal-title', text: 'Vehicle Number Already Exists' }),
+          el('button', {
+            type: 'button',
+            className: 'modal-close',
+            'aria-label': 'Close dialog',
+            text: '×',
+            onClick: () => cleanup({ action: 'cancel' }),
+          }),
+        ]),
+        el('div', { className: 'modal-body' }, [
+          el('div', { className: 'dup-alert-strip' }, [
+            el('span', { className: 'dup-alert-icon', 'aria-hidden': 'true', text: '!' }),
+            el('div', { text: alertText }),
+          ]),
+          el('div', {
+            className: 'dup-section-label',
+            text: hasMultiple ? 'Matching Existing Vehicles (select one)' : 'Existing Vehicle Record',
+          }),
+          recordList,
+          el('div', { className: 'dup-section-label', text: 'Choose an Action' }),
+          el('div', { className: 'dup-choice-list' }, choices),
+        ]),
+        el('div', { className: 'modal-footer' }, [
+          el('button', {
+            type: 'button',
+            className: 'btn btn-secondary',
+            text: 'Back to Form',
+            onClick: () => cleanup({ action: 'cancel' }),
+          }),
+        ]),
+      ]
+    );
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) cleanup({ action: 'cancel' });
+    });
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+  });
 }
 
 export function openVehicleModal({ customerId, vehicle = null, onSaved = null }) {
@@ -168,35 +392,41 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
 
     await withSubmitLock(saveBtn, async () => {
       try {
-        if (check.data.regNo) {
-          duplicateMatch = await findDuplicateActiveVehicle(check.data.regNo, vehicle?.id || null);
-        } else {
-          duplicateMatch = null;
-        }
-        if (duplicateMatch) {
-          const owner = await db.get('customers', duplicateMatch.customerId);
-          regInput.classList.add('is-invalid');
-          errorNodes.regNo.textContent = `Active vehicle ${check.data.regNo} already exists.`;
-          duplicateBanner.hidden = false;
-          duplicateBanner.appendChild(
-            el('span', {
-              text: `Vehicle ${check.data.regNo} (${duplicateMatch.make} ${duplicateMatch.model}) is registered to ${owner?.name || 'another customer'}.`,
+        const dupMatches = check.data.regNo
+          ? await findDuplicateActiveVehicles(check.data.regNo, vehicle?.id || null)
+          : [];
+        duplicateMatch = dupMatches[0] || null;
+        if (dupMatches.length > 0) {
+          const ownersById = new Map();
+          await Promise.all(
+            dupMatches.map(async (v) => {
+              if (!ownersById.has(v.customerId)) {
+                const ownerRec = await db.get('customers', v.customerId);
+                if (ownerRec) ownersById.set(v.customerId, ownerRec);
+              }
             })
           );
-          if (owner) {
-            duplicateBanner.appendChild(
-              el('button', {
-                type: 'button',
-                className: 'btn btn-secondary btn-sm',
-                text: 'Open Owner',
-                onClick: () => {
-                  closeModal(true);
-                  window.location.hash = `#/customers/${owner.id}`;
-                },
-              })
-            );
+          const choice = await openDuplicateVehicleDialog({
+            regNo: check.data.regNo,
+            matches: dupMatches,
+            ownersById,
+            context: 'vehicle',
+          });
+          if (choice.action === 'cancel') {
+            return;
           }
-          return;
+          if (choice.action === 'use_existing') {
+            const targetVeh = choice.vehicle;
+            const targetOwnerId = targetVeh.customerId;
+            closeModal(true);
+            if (targetOwnerId === (vehicle?.customerId || customerId) && onSaved) {
+              await onSaved(targetVeh);
+              return;
+            }
+            window.location.hash = `#/customers/${targetOwnerId}`;
+            return;
+          }
+          // choice.action === 'save_anyway': proceed to save.
         }
 
         let saved;

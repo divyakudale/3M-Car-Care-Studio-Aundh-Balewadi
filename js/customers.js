@@ -24,7 +24,9 @@ import {
   renderEmptyState,
 } from './ui.js';
 import {
-  findDuplicateActiveVehicle,
+  createDialogSvgIcon,
+  findDuplicateActiveVehicles,
+  openDuplicateVehicleDialog,
   openVehicleModal,
   toggleVehicleActive,
   openReassignVehicleModal,
@@ -38,11 +40,251 @@ let listState = {
   page: 1,
 };
 
-export async function findDuplicatePhoneCustomer(phone, excludeCustomerId = null) {
+export async function findDuplicatePhoneCustomers(phone, excludeCustomerId = null) {
   const norm = normalizePhone(phone);
-  if (!norm) return null;
+  if (!norm) return [];
   const matches = await db.queryByIndex('customers', 'phone', norm);
-  return matches.find((c) => c.id !== excludeCustomerId && c.isDeleted !== true) || null;
+  return matches
+    .filter((c) => c.id !== excludeCustomerId && c.isDeleted !== true)
+    .sort((a, b) => b.id - a.id);
+}
+
+export async function findDuplicatePhoneCustomer(phone, excludeCustomerId = null) {
+  const list = await findDuplicatePhoneCustomers(phone, excludeCustomerId);
+  return list[0] || null;
+}
+
+function openDuplicatePhoneDialog({
+  phone,
+  matches,
+  vehiclesByCustomerId,
+  isEdit,
+  vehicleSummary = '',
+}) {
+  return new Promise((resolve) => {
+    const overlay = el('div', { className: 'modal-root', style: 'z-index: 70;' });
+    let selectedCustomer = matches[0];
+    const hasMultiple = matches.length > 1;
+
+    const cleanup = (result) => {
+      document.removeEventListener('keydown', onEsc);
+      overlay.remove();
+      resolve(result);
+    };
+
+    const onEsc = (e) => {
+      if (e.key === 'Escape') cleanup({ action: 'cancel' });
+    };
+    document.addEventListener('keydown', onEsc);
+
+    const recordNodes = [];
+    const addVehTitleEl = el('span', { className: 'dup-choice-title' });
+    const addVehDescEl = el('div', { className: 'dup-choice-desc' });
+    const useExistingDescEl = el('div', { className: 'dup-choice-desc' });
+
+    function syncSelectedLabels() {
+      const name = selectedCustomer?.name || 'this customer';
+      addVehTitleEl.textContent = `Add new vehicle to ${name}`;
+      addVehDescEl.textContent = vehicleSummary
+        ? `Attach ${vehicleSummary} to ${name}'s existing profile without duplicating the customer.`
+        : `Add this vehicle under ${name}'s existing customer record.`;
+      useExistingDescEl.textContent = isEdit
+        ? `Discard edits and open ${name}'s existing record in the system.`
+        : `Keep using ${name}'s existing record without creating a duplicate.`;
+      recordNodes.forEach(({ card, radio, cust }) => {
+        const active = cust.id === selectedCustomer.id;
+        card.classList.toggle('is-selected', hasMultiple && active);
+        if (radio) radio.checked = active;
+      });
+    }
+
+    const recordList = el(
+      'div',
+      { className: 'dup-record-list' },
+      matches.map((cust) => {
+        const vehs = (vehiclesByCustomerId.get(cust.id) || []).filter((v) => v.isActive !== false);
+        const vehText = vehs.length
+          ? vehs.map((v) => `${v.make} ${v.model}${v.regNo ? ` (${v.regNo})` : ''}`).join(', ')
+          : 'No vehicles registered yet';
+        const subParts = [vehText];
+        if (cust.gstNo) subParts.push(`GST: ${cust.gstNo}`);
+
+        const radio = hasMultiple
+          ? el('input', {
+              type: 'radio',
+              name: 'dup-existing-customer',
+              className: 'dup-record-radio',
+              checked: cust.id === selectedCustomer.id,
+            })
+          : null;
+
+        const card = el(
+          'div',
+          {
+            className: `dup-record-card${hasMultiple ? ' is-selectable' : ''}`,
+            onClick: hasMultiple
+              ? () => {
+                  selectedCustomer = cust;
+                  syncSelectedLabels();
+                }
+              : null,
+          },
+          [
+            radio,
+            el('div', { className: 'dup-record-meta' }, [
+              el('div', { className: 'dup-record-head' }, [
+                el('span', { className: 'dup-record-name', text: cust.name }),
+                el('span', { className: 'dup-record-phone mono', text: formatPhoneDisplay(cust.phone) }),
+              ]),
+              el('div', { className: 'dup-record-sub', text: subParts.join(' · ') }),
+            ]),
+          ]
+        );
+        recordNodes.push({ card, radio, cust });
+        return card;
+      })
+    );
+
+    const choices = [];
+    if (!isEdit) {
+      choices.push(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'dup-choice-card is-primary',
+            onClick: () => cleanup({ action: 'add_vehicle', customer: selectedCustomer }),
+          },
+          [
+            el('span', { className: 'dup-choice-icon' }, [
+              createDialogSvgIcon('M19 17h2l.64-2.54a6 6 0 0 0-5.82-7.46H8.18a6 6 0 0 0-5.82 7.46L3 17h2M7 17h10M12 10v6M9 13h6'),
+            ]),
+            el('div', { className: 'dup-choice-body' }, [
+              el('div', { className: 'dup-choice-title-row' }, [
+                addVehTitleEl,
+                el('span', { className: 'dup-choice-tag', text: 'Recommended' }),
+              ]),
+              addVehDescEl,
+            ]),
+            el('span', { className: 'dup-choice-arrow', 'aria-hidden': 'true', text: '›' }),
+          ]
+        )
+      );
+    }
+
+    choices.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `dup-choice-card${isEdit ? ' is-primary' : ''}`,
+          onClick: () => cleanup({ action: 'use_existing', customer: selectedCustomer }),
+        },
+        [
+          el('span', { className: 'dup-choice-icon' }, [
+            createDialogSvgIcon('M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8'),
+          ]),
+          el('div', { className: 'dup-choice-body' }, [
+            el('div', { className: 'dup-choice-title-row' }, [
+              el('span', {
+                className: 'dup-choice-title',
+                text: isEdit ? 'Go with existing record' : 'Use existing customer record',
+              }),
+            ]),
+            useExistingDescEl,
+          ]),
+          el('span', { className: 'dup-choice-arrow', 'aria-hidden': 'true', text: '›' }),
+        ]
+      )
+    );
+
+    choices.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'dup-choice-card',
+          onClick: () => cleanup({ action: 'create_new' }),
+        },
+        [
+          el('span', { className: 'dup-choice-icon' }, [
+            createDialogSvgIcon('M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M20 8v6M23 11h-6'),
+          ]),
+          el('div', { className: 'dup-choice-body' }, [
+            el('div', { className: 'dup-choice-title-row' }, [
+              el('span', {
+                className: 'dup-choice-title',
+                text: isEdit ? 'Save with shared phone number' : 'Create new customer with this number',
+              }),
+            ]),
+            el('div', {
+              className: 'dup-choice-desc',
+              text: isEdit
+                ? 'Keep editing and allow both customer records to share this phone number.'
+                : 'Register a separate customer account using the same phone number (e.g. family or company fleet).',
+            }),
+          ]),
+          el('span', { className: 'dup-choice-arrow', 'aria-hidden': 'true', text: '›' }),
+        ]
+      )
+    );
+
+    syncSelectedLabels();
+
+    const alertText =
+      matches.length === 1
+        ? `The phone number ${formatPhoneDisplay(phone)} is already registered to an existing customer. How would you like to proceed?`
+        : `The phone number ${formatPhoneDisplay(phone)} is already shared by ${matches.length} existing customer records. Select one below and choose how to proceed.`;
+
+    const dialog = el(
+      'div',
+      {
+        className: 'modal-dialog',
+        role: 'dialog',
+        'aria-modal': 'true',
+        style: 'max-width: 520px;',
+      },
+      [
+        el('div', { className: 'modal-header' }, [
+          el('h2', { className: 'modal-title', text: 'Phone Number Already Exists' }),
+          el('button', {
+            type: 'button',
+            className: 'modal-close',
+            'aria-label': 'Close dialog',
+            text: '×',
+            onClick: () => cleanup({ action: 'cancel' }),
+          }),
+        ]),
+        el('div', { className: 'modal-body' }, [
+          el('div', { className: 'dup-alert-strip' }, [
+            el('span', { className: 'dup-alert-icon', 'aria-hidden': 'true', text: '!' }),
+            el('div', { text: alertText }),
+          ]),
+          el('div', {
+            className: 'dup-section-label',
+            text: hasMultiple ? 'Matching Existing Records (select one)' : 'Existing Record',
+          }),
+          recordList,
+          el('div', { className: 'dup-section-label', text: 'Choose an Action' }),
+          el('div', { className: 'dup-choice-list' }, choices),
+        ]),
+        el('div', { className: 'modal-footer' }, [
+          el('button', {
+            type: 'button',
+            className: 'btn btn-secondary',
+            text: 'Back to Form',
+            onClick: () => cleanup({ action: 'cancel' }),
+          }),
+        ]),
+      ]
+    );
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) cleanup({ action: 'cancel' });
+    });
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+  });
 }
 
 export async function deleteCustomerRecord(customer, onDone = null) {
@@ -275,51 +517,162 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
 
     await withSubmitLock(button, async () => {
       try {
+        let savedCustomer;
+        let savedVehicle = null;
+        const role = getRoleLabel().toUpperCase();
+
         if (custCheck.data.phone) {
-          const dup = await findDuplicatePhoneCustomer(custCheck.data.phone, customer?.id || null);
-          if (dup) {
-            phoneInput.classList.add('is-invalid');
-            errorNodes.phone.textContent = 'Customer already exists with this phone number.';
-            duplicateBanner.hidden = false;
-            duplicateBanner.appendChild(
-              el('span', {
-                text: `Customer already exists: ${dup.name} (${formatPhoneDisplay(dup.phone)}).`,
+          const dupMatches = await findDuplicatePhoneCustomers(custCheck.data.phone, customer?.id || null);
+          if (dupMatches.length > 0) {
+            const vehiclesByCustomerId = new Map();
+            await Promise.all(
+              dupMatches.map(async (m) => {
+                const list = await db.queryByIndex('vehicles', 'customerId', m.id);
+                vehiclesByCustomerId.set(m.id, list);
               })
             );
-            duplicateBanner.appendChild(
-              el('button', {
-                type: 'button',
-                className: 'btn btn-secondary btn-sm',
-                text: 'Open Existing',
-                onClick: () => {
-                  closeModal(true);
-                  window.location.hash = `#/customers/${dup.id}`;
-                },
-              })
-            );
-            return;
+            const vehicleSummary =
+              !isEdit && vehCheck.data
+                ? `${vehCheck.data.make} ${vehCheck.data.model}${vehCheck.data.regNo ? ` (${vehCheck.data.regNo})` : ''}`
+                : '';
+
+            const choice = await openDuplicatePhoneDialog({
+              phone: custCheck.data.phone,
+              matches: dupMatches,
+              vehiclesByCustomerId,
+              isEdit,
+              vehicleSummary,
+            });
+
+            if (choice.action === 'cancel') {
+              return;
+            }
+
+            if (choice.action === 'use_existing') {
+              const existingCust = choice.customer;
+              const existingVehs = (vehiclesByCustomerId.get(existingCust.id) || []).filter(
+                (v) => v.isActive !== false
+              );
+              closeModal(true);
+              if (!showNextStepBtn && onSaved) {
+                await onSaved(existingCust, existingVehs[0] || null);
+                return;
+              }
+              if (goToAddServices) {
+                window.location.hash = `#/jobs/new?customerId=${existingCust.id}${
+                  existingVehs[0] ? `&vehicleId=${existingVehs[0].id}` : ''
+                }`;
+                return;
+              }
+              window.location.hash = `#/customers/${existingCust.id}`;
+              return;
+            }
+
+            if (choice.action === 'add_vehicle' && !isEdit) {
+              const existingCust = choice.customer;
+              if (vehCheck.data.regNo) {
+                const dupVehs = await findDuplicateActiveVehicles(vehCheck.data.regNo, null);
+                if (dupVehs.length > 0) {
+                  const ownersById = new Map();
+                  await Promise.all(
+                    dupVehs.map(async (v) => {
+                      if (!ownersById.has(v.customerId)) {
+                        const o = await db.get('customers', v.customerId);
+                        if (o) ownersById.set(v.customerId, o);
+                      }
+                    })
+                  );
+                  const vehChoice = await openDuplicateVehicleDialog({
+                    regNo: vehCheck.data.regNo,
+                    matches: dupVehs,
+                    ownersById,
+                    context: 'vehicle',
+                  });
+                  if (vehChoice.action === 'cancel') return;
+                  if (vehChoice.action === 'use_existing') {
+                    const targetVeh = vehChoice.vehicle;
+                    const targetOwner = vehChoice.owner || existingCust;
+                    closeModal(true);
+                    if (!showNextStepBtn && onSaved) {
+                      await onSaved(targetOwner, targetVeh);
+                      return;
+                    }
+                    if (goToAddServices) {
+                      window.location.hash = `#/jobs/new?customerId=${targetOwner.id}&vehicleId=${targetVeh.id}`;
+                      return;
+                    }
+                    window.location.hash = `#/customers/${targetOwner.id}`;
+                    return;
+                  }
+                }
+              }
+
+              savedVehicle = await db.add(
+                'vehicles',
+                { ...vehCheck.data, customerId: existingCust.id },
+                role
+              );
+              if (saveToListCb.checked && !isKnownCarModel(vehCheck.data.make, vehCheck.data.model)) {
+                saveCustomCarModel({
+                  make: vehCheck.data.make,
+                  model: vehCheck.data.model,
+                  segment: vehCheck.data.segment,
+                });
+              }
+              toast(`New vehicle added to "${existingCust.name}".`, 'success');
+              closeModal(true);
+              if (!showNextStepBtn && onSaved) {
+                await onSaved(existingCust, savedVehicle);
+                return;
+              }
+              if (goToAddServices) {
+                window.location.hash = `#/jobs/new?customerId=${existingCust.id}&vehicleId=${savedVehicle.id}`;
+                return;
+              }
+              window.location.hash = `#/customers/${existingCust.id}`;
+              return;
+            }
+            // choice.action === 'create_new': fall through to save customer normally.
           }
         }
 
         if (!isEdit && vehCheck.data.regNo) {
-          const dupVeh = await findDuplicateActiveVehicle(vehCheck.data.regNo, null);
-          if (dupVeh) {
-            const owner = await db.get('customers', dupVeh.customerId);
-            regInput.classList.add('is-invalid');
-            errorNodes.regNo.textContent = `Registration ${vehCheck.data.regNo} already exists.`;
-            duplicateBanner.hidden = false;
-            duplicateBanner.appendChild(
-              el('span', {
-                text: `Vehicle ${vehCheck.data.regNo} is already registered to ${owner?.name || 'another customer'}.`,
+          const dupVehs = await findDuplicateActiveVehicles(vehCheck.data.regNo, null);
+          if (dupVehs.length > 0) {
+            const ownersById = new Map();
+            await Promise.all(
+              dupVehs.map(async (v) => {
+                if (!ownersById.has(v.customerId)) {
+                  const o = await db.get('customers', v.customerId);
+                  if (o) ownersById.set(v.customerId, o);
+                }
               })
             );
-            return;
+            const vehChoice = await openDuplicateVehicleDialog({
+              regNo: vehCheck.data.regNo,
+              matches: dupVehs,
+              ownersById,
+              context: 'new_customer',
+            });
+            if (vehChoice.action === 'cancel') return;
+            if (vehChoice.action === 'use_existing') {
+              const targetVeh = vehChoice.vehicle;
+              const targetOwner = vehChoice.owner || (await db.get('customers', targetVeh.customerId));
+              closeModal(true);
+              if (!showNextStepBtn && onSaved && targetOwner) {
+                await onSaved(targetOwner, targetVeh);
+                return;
+              }
+              if (goToAddServices && targetOwner) {
+                window.location.hash = `#/jobs/new?customerId=${targetOwner.id}&vehicleId=${targetVeh.id}`;
+                return;
+              }
+              window.location.hash = `#/customers/${targetVeh.customerId}`;
+              return;
+            }
+            // vehChoice.action === 'save_anyway': fall through to save customer + vehicle.
           }
         }
-
-        let savedCustomer;
-        let savedVehicle = null;
-        const role = getRoleLabel().toUpperCase();
 
         if (isEdit) {
           savedCustomer = await db.update(

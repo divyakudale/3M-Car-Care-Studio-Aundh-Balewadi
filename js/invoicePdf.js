@@ -26,7 +26,7 @@ function pdfQty(it) {
   if (it.pricingTypeSnapshot === 'PER_SQFT') {
     return Number(it.sqft || 0).toFixed(4);
   }
-  return String(it.qty || 1);
+  return Number(it.qty || 1).toFixed(4);
 }
 
 export function getInvoicePdfFilename(inv) {
@@ -411,14 +411,20 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
     doc.text('No payments recorded yet.', LEFT + 4, yTop + 20);
     yTop += 30;
   } else {
+    const distinctModes = new Set(
+      payments.filter((x) => x.type !== 'REFUND').map((x) => String(x.mode || '').toUpperCase())
+    );
     payments.forEach((p) => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10.5);
-      const nameClean = String(inv.customerSnapshot?.name || '')
-        .replace(/^(Mr\.|Mrs\.|Ms\.)\s*/i, '')
-        .replace(/^\.+|\.+$/g, '')
-        .trim();
-      const nameLines = doc.splitTextToSize(nameClean, 56);
+      const isSplitPayment = Boolean(p.isSplit) || (payments.length > 1 && distinctModes.size > 1);
+      const nameClean = isSplitPayment
+        ? ''
+        : String(inv.customerSnapshot?.name || '')
+            .replace(/^(Mr\.|Mrs\.|Ms\.)\s*/i, '')
+            .replace(/^\.+|\.+$/g, '')
+            .trim();
+      const nameLines = nameClean ? doc.splitTextToSize(nameClean, 56) : [];
       const rowH = Math.max(22, nameLines.length * 12.2 + 7);
       yTop = ensureSpace(yTop, rowH + 4);
       const midY = yTop + rowH / 2 + 3.4;
@@ -438,10 +444,12 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
       );
       doc.text(formatDateIST(p.paidAt), payCells[4].x + payCells[4].w / 2, midY, { align: 'center' });
 
-      const nameFirstY = midY - ((nameLines.length - 1) * 12.2) / 2;
-      nameLines.forEach((ln, i) => {
-        doc.text(ln, payCells[5].x + payCells[5].w / 2, nameFirstY + i * 12.2, { align: 'center' });
-      });
+      if (nameLines.length > 0) {
+        const nameFirstY = midY - ((nameLines.length - 1) * 12.2) / 2;
+        nameLines.forEach((ln, i) => {
+          doc.text(ln, payCells[5].x + payCells[5].w / 2, nameFirstY + i * 12.2, { align: 'center' });
+        });
+      }
 
       yTop += rowH;
     });

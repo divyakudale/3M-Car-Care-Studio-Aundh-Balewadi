@@ -437,6 +437,18 @@ export async function renderJobsList(container) {
                   el('div', { className: 'row-actions' }, [
                     el('button', {
                       type: 'button',
+                      className: 'btn btn-primary btn-sm',
+                      text: '+ New Job',
+                      title: `Create a new job for ${c?.name || 'this customer'}`,
+                      onClick: () => {
+                        const params = new URLSearchParams();
+                        if (j.customerId) params.set('customerId', String(j.customerId));
+                        if (j.vehicleId) params.set('vehicleId', String(j.vehicleId));
+                        window.location.hash = `#/jobs/new?${params.toString()}`;
+                      },
+                    }),
+                    el('button', {
+                      type: 'button',
                       className: 'btn btn-secondary btn-sm',
                       text: 'View',
                       onClick: () => {
