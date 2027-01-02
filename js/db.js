@@ -1487,10 +1487,16 @@ export async function runTransaction(storeNames, _mode, callback) {
   const exec = async () => {
     const allowedSet = new Set(storeNames);
     const pendingWrites = [];
+    const pendingOps = [];
     const working = new Map();
     for (const s of storeNames) {
       working.set(s, new Map(Array.from(cache[s]?.entries() || []).map(([k, v]) => [k, structuredClone(v)])));
     }
+
+    const track = (promise) => {
+      pendingOps.push(promise);
+      return promise;
+    };
 
     const tx = {
       objectStoreNames: {
@@ -1506,7 +1512,7 @@ export async function runTransaction(storeNames, _mode, callback) {
           const list = Array.from(working.get(storeName)?.values() || []);
           return list.map((v) => structuredClone(v));
         },
-        add: async (record) => {
+        add: (record) => track((async () => {
           const alloc = await allocateIds(uid, { [storeName]: 1 });
           const id = alloc[storeName][0];
           const nowIso = new Date().toISOString();
@@ -1521,38 +1527,44 @@ export async function runTransaction(storeNames, _mode, callback) {
           working.get(storeName)?.set(id, structuredClone(payload));
           pendingWrites.push({ op: 'create', storeName, id, payload });
           return id;
-        },
-        put: async (record) => {
+        })()),
+        put: (record) => track((async () => {
           const key = storeName === 'settings' ? 1 : Number(record.id);
           const existingRec = working.get(storeName)?.get(key);
-          const exists = Boolean(existingRec);
+          const exists = Boolean(existingRec) || (storeName === 'settings' && cache.settings.has(1));
           const nowIso = new Date().toISOString();
           const payload = {
             ...record,
             id: key,
             studioId: STUDIO_ID,
-            ownerId: exists ? (existingRec.ownerId || record.ownerId || uid) : uid,
+            ownerId: exists ? (existingRec?.ownerId || cache[storeName]?.get(key)?.ownerId || record.ownerId || uid) : uid,
             updatedAt: nowIso,
           };
           working.get(storeName)?.set(key, structuredClone(payload));
           pendingWrites.push({ op: exists ? 'update' : 'create', storeName, id: key, payload });
           return key;
-        },
-        delete: async (id) => {
+        })()),
+        delete: (id) => track((async () => {
           const key = Number(id);
           working.get(storeName)?.delete(key);
           pendingWrites.push({ op: 'delete', storeName, id: key });
-        },
+        })()),
       }),
     };
 
     const reqHelper = (val) => Promise.resolve(val);
     const result = await callback(tx, reqHelper);
+    if (pendingOps.length > 0) {
+      await Promise.all(pendingOps);
+    }
 
     if (pendingWrites.length > 0) {
       const batch = writeBatch(firestoreDb);
+      const opSummary = [];
       for (const w of pendingWrites) {
-        const ref = studioDoc(w.storeName, docKeyForStore(w.storeName, w.id));
+        const docKey = docKeyForStore(w.storeName, w.id);
+        const ref = studioDoc(w.storeName, docKey);
+        opSummary.push(`${w.op}:${w.storeName}/${docKey}`);
         if (w.op === 'delete') {
           batch.delete(ref);
         } else if (w.storeName === 'settings' && w.op === 'update') {
@@ -1578,7 +1590,7 @@ export async function runTransaction(storeNames, _mode, callback) {
       try {
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/batch`);
+        handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/batch[${opSummary.join(',')}]`);
       }
 
       // Sync local cache after commit succeeds.

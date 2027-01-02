@@ -761,15 +761,18 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isStudioOwnerOrAdmin(studioId);
       allow update: if isValidId(docId) && docId == 'main'
-        && isValidStudioSettings(incoming(), studioId)
         && incoming().studioId == existing().studioId
         && incoming().ownerId == existing().ownerId
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isStudioOwnerOrAdmin(studioId) && incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'businessName', 'address', 'phone', 'stateCode', 'panNo', 'gstNo', 'defaultHsnSac', 'upiId', 'invoicePrefix', 'jobPrefix', 'numberingStyle', 'counters', 'taxMode', 'taxRate', 'footerText', 'adminPinHash', 'staffPinHash', 'catalogVersion', 'lastBackupAt', 'updatedAt']))
-          || (isStudioMember(studioId) && incoming().diff(existing()).affectedKeys().hasOnly(['counters', 'updatedAt']))
+          (isStudioOwnerOrAdmin(studioId)
+            && isValidStudioSettings(incoming(), studioId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'businessName', 'address', 'phone', 'stateCode', 'panNo', 'gstNo', 'defaultHsnSac', 'upiId', 'invoicePrefix', 'jobPrefix', 'numberingStyle', 'counters', 'taxMode', 'taxRate', 'footerText', 'adminPinHash', 'staffPinHash', 'catalogVersion', 'lastBackupAt', 'updatedAt']))
+          || (isStudioMember(studioId)
+            && optMap(incoming(), 'counters', 50)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['counters', 'updatedAt']))
         );
       allow delete: if false;
     }

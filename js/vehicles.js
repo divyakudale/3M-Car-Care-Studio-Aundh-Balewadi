@@ -440,7 +440,7 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
             if (!currentVeh) throw new Error('Vehicle not found.');
             const nextVeh = { ...currentVeh, ...check.data, updatedAt: now };
             await req(vehStore.put(nextVeh));
-            tx.objectStore('auditLog').add({
+            await req(tx.objectStore('auditLog').add({
               entity: 'vehicles',
               entityId: vehicle.id,
               action: 'UPDATE',
@@ -448,7 +448,7 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
               newValue: nextVeh,
               by: role,
               at: now,
-            });
+            }));
 
             const invStore = tx.objectStore('invoices');
             const allInvoices = await req(invStore.getAll());
@@ -467,7 +467,7 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
                 updatedAt: now,
               };
               await req(invStore.put(nextInv));
-              tx.objectStore('auditLog').add({
+              await req(tx.objectStore('auditLog').add({
                 entity: 'invoices',
                 entityId: inv.id,
                 action: 'UPDATE',
@@ -475,7 +475,7 @@ export function openVehicleModal({ customerId, vehicle = null, onSaved = null })
                 newValue: nextInv,
                 by: role,
                 at: now,
-              });
+              }));
               updatedInvoicesCount += 1;
             }
             return nextVeh;

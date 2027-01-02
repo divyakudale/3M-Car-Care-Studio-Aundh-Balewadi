@@ -34,6 +34,8 @@ export const OperationType = Object.freeze({
 export function handleFirestoreError(error, operationType, path = null) {
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
     authInfo: {
       userId: firebaseAuth.currentUser?.uid ?? null,
       email: firebaseAuth.currentUser?.email ?? null,
@@ -46,8 +48,6 @@ export function handleFirestoreError(error, operationType, path = null) {
           email: provider.email,
         })) || [],
     },
-    operationType,
-    path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));

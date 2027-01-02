@@ -683,7 +683,7 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
             if (!currentCust) throw new Error('Customer not found.');
             const nextCust = { ...currentCust, ...custCheck.data, updatedAt: now };
             await req(custStore.put(nextCust));
-            tx.objectStore('auditLog').add({
+            await req(tx.objectStore('auditLog').add({
               entity: 'customers',
               entityId: customer.id,
               action: 'UPDATE',
@@ -691,7 +691,7 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
               newValue: nextCust,
               by: role,
               at: now,
-            });
+            }));
 
             const invStore = tx.objectStore('invoices');
             const allInvoices = await req(invStore.getAll());
@@ -711,7 +711,7 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
                 updatedAt: now,
               };
               await req(invStore.put(nextInv));
-              tx.objectStore('auditLog').add({
+              await req(tx.objectStore('auditLog').add({
                 entity: 'invoices',
                 entityId: inv.id,
                 action: 'UPDATE',
@@ -719,7 +719,7 @@ export function openCustomerModal({ customer = null, onSaved = null, showNextSte
                 newValue: nextInv,
                 by: role,
                 at: now,
-              });
+              }));
               updatedInvoicesCount += 1;
             }
             return nextCust;

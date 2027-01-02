@@ -604,7 +604,7 @@ export async function renderNewJobForm(container, query = {}) {
             createdBy: role,
           };
           const id = await req(tx.objectStore('jobs').add(payload));
-          tx.objectStore('auditLog').add({
+          await req(tx.objectStore('auditLog').add({
             entity: 'jobs',
             entityId: id,
             action: 'CREATE',
@@ -612,7 +612,7 @@ export async function renderNewJobForm(container, query = {}) {
             newValue: { ...payload, id },
             by: role,
             at: now,
-          });
+          }));
           return { ...payload, id };
         });
         toast(`Job ${created.jobNo} created. Add services below.`, 'success');

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="3M Studio Billing">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dc2626" />
+      <stop offset="100%" stop-color="#b91c1c" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)" />
+  <text
+    x="32"
+    y="42"
+    text-anchor="middle"
+    fill="#ffffff"
+    font-family="Outfit, 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif"
+    font-size="29"
+    font-weight="800"
+    letter-spacing="-1.2"
+  >3M</text>
+</svg>

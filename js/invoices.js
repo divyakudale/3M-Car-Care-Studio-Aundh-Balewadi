@@ -406,7 +406,7 @@ export async function deleteInvoiceRecord(inv, onDone = null) {
         updatedAt: now,
       };
       await req(invStore.put(nextInv));
-      tx.objectStore('auditLog').add({
+      await req(tx.objectStore('auditLog').add({
         entity: 'invoices',
         entityId: inv.id,
         action: 'UPDATE',
@@ -414,7 +414,7 @@ export async function deleteInvoiceRecord(inv, onDone = null) {
         newValue: nextInv,
         by: role,
         at: now,
-      });
+      }));
 
       if (currentInv.jobId) {
         const jobStore = tx.objectStore('jobs');
@@ -429,7 +429,7 @@ export async function deleteInvoiceRecord(inv, onDone = null) {
             updatedAt: now,
           };
           await req(jobStore.put(nextJob));
-          tx.objectStore('auditLog').add({
+          await req(tx.objectStore('auditLog').add({
             entity: 'jobs',
             entityId: linkedJob.id,
             action: 'UPDATE',
@@ -437,7 +437,7 @@ export async function deleteInvoiceRecord(inv, onDone = null) {
             newValue: nextJob,
             by: role,
             at: now,
-          });
+          }));
         }
       }
     });
@@ -1485,7 +1485,7 @@ function renderSimpleInvoiceForm(
                 updatedAt: now,
               };
               cId = await req(tx.objectStore('customers').add(custPayload));
-              tx.objectStore('auditLog').add({
+              await req(tx.objectStore('auditLog').add({
                 entity: 'customers',
                 entityId: cId,
                 action: 'CREATE',
@@ -1493,7 +1493,7 @@ function renderSimpleInvoiceForm(
                 newValue: { ...custPayload, id: cId },
                 by: role,
                 at: now,
-              });
+              }));
             }
 
             let vId = selectedVehicleId || null;
@@ -1512,7 +1512,7 @@ function renderSimpleInvoiceForm(
                 updatedAt: now,
               };
               vId = await req(tx.objectStore('vehicles').add(vehPayload));
-              tx.objectStore('auditLog').add({
+              await req(tx.objectStore('auditLog').add({
                 entity: 'vehicles',
                 entityId: vId,
                 action: 'CREATE',
@@ -1520,7 +1520,7 @@ function renderSimpleInvoiceForm(
                 newValue: { ...vehPayload, id: vId },
                 by: role,
                 at: now,
-              });
+              }));
             }
 
             const invoiceNo = await db.nextDocNumberInTx(tx, 'invoice', fyCode);
@@ -1568,7 +1568,7 @@ function renderSimpleInvoiceForm(
                 await req(tx.objectStore('jobs').put({ ...jobRec, invoiceId: id, updatedAt: now }));
               }
             }
-            tx.objectStore('auditLog').add({
+            await req(tx.objectStore('auditLog').add({
               entity: 'invoices',
               entityId: id,
               action: 'CREATE',
@@ -1576,7 +1576,7 @@ function renderSimpleInvoiceForm(
               newValue: { ...payload, id },
               by: role,
               at: now,
-            });
+            }));
             return { ...payload, id };
           }
         );
@@ -2077,7 +2077,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 for (const stale of existingForInv) {
                   await req(payStore.delete(stale.id));
                 }
-                auditStore.add({
+                await req(auditStore.add({
                   entity: 'payments',
                   entityId: currentInv.id,
                   action: 'DELETE',
@@ -2085,7 +2085,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                   newValue: null,
                   by: role,
                   at: now,
-                });
+                }));
               } else if (curPaid >= (currentInv.grandTotal || 0) || (curBalance <= 0 && existingNonRefund.length > 0)) {
                 throw new Error('Payment is already recorded for this invoice. Use "Change Payment Mode" to update it.');
               }
@@ -2108,7 +2108,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 updatedAt: now,
               };
               const payId = await req(payStore.add(payPayload));
-              auditStore.add({
+              await req(auditStore.add({
                 entity: 'payments',
                 entityId: payId,
                 action: 'CREATE',
@@ -2116,7 +2116,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 newValue: { ...payPayload, id: payId },
                 by: role,
                 at: now,
-              });
+              }));
             }
 
             const nextPaid = isRefund ? curPaid - totalPaise : curPaid + totalPaise;
@@ -2129,7 +2129,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
               updatedAt: now,
             };
             await req(invStore.put(nextInv));
-            auditStore.add({
+            await req(auditStore.add({
               entity: 'invoices',
               entityId: currentInv.id,
               action: 'UPDATE',
@@ -2137,7 +2137,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
               newValue: nextInv,
               by: role,
               at: now,
-            });
+            }));
           });
           closeModal(true);
           toast(
@@ -2448,7 +2448,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
               await req(payStore.delete(oldPay.id));
             }
             if (existingForInv.length > 0) {
-              auditStore.add({
+              await req(auditStore.add({
                 entity: 'payments',
                 entityId: currentInv.id,
                 action: 'DELETE',
@@ -2456,7 +2456,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 newValue: null,
                 by: role,
                 at: now,
-              });
+              }));
             }
 
             for (const entry of entries) {
@@ -2476,7 +2476,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 updatedAt: now,
               };
               const payId = await req(payStore.add(payPayload));
-              auditStore.add({
+              await req(auditStore.add({
                 entity: 'payments',
                 entityId: payId,
                 action: 'CREATE',
@@ -2484,7 +2484,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
                 newValue: { ...payPayload, id: payId },
                 by: role,
                 at: now,
-              });
+              }));
             }
 
             const nextBalance = (currentInv.grandTotal || 0) - totalPaise;
@@ -2496,7 +2496,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
               updatedAt: now,
             };
             await req(invStore.put(nextInv));
-            auditStore.add({
+            await req(auditStore.add({
               entity: 'invoices',
               entityId: currentInv.id,
               action: 'UPDATE',
@@ -2504,7 +2504,7 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
               newValue: nextInv,
               by: role,
               at: now,
-            });
+            }));
           });
           closeModal(true);
           toast('Payment mode updated cleanly.', 'success');
