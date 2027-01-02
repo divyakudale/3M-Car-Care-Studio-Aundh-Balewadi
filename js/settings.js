@@ -111,6 +111,9 @@ export async function renderSettings(container) {
     },
   });
 
+  const cloudRole = db.getCloudTeamRole();
+  const canManage = db.canManageTeam();
+
   container.appendChild(
     el('div', { className: 'surface-card' }, [
       el('div', { className: 'section-header' }, [
@@ -120,18 +123,301 @@ export async function renderSettings(container) {
             className: 'muted-meta',
             style: 'margin: 2px 0 0;',
             text: fbUser?.email
-              ? `Synced automatically across devices using ${fbUser.email}`
-              : 'Synced with your Google account',
+              ? `Shared studio database synced across all approved devices · Signed in as ${fbUser.email} (${cloudRole})`
+              : 'Shared studio database synced across approved devices',
           }),
         ]),
         el('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center;' }, [
           syncRefreshBtn,
-          importLocalBtn,
+          canManage ? importLocalBtn : null,
           signOutBtn,
         ]),
       ]),
     ])
   );
+
+  // 0b. Team & Multi-Device Access Card
+  const teamCard = el('div', { className: 'surface-card' });
+  const teamContent = el('div', {});
+  teamCard.appendChild(
+    el('div', { className: 'section-header' }, [
+      el('div', {}, [
+        el('h2', { className: 'section-title', text: 'Team & Multi-Device Access' }),
+        el('p', {
+          className: 'muted-meta',
+          style: 'margin: 2px 0 0;',
+          text: 'Every approved Google email shares the exact same customers, jobs, invoices, payments, and settings on any phone, tablet, or computer.',
+        }),
+      ]),
+    ])
+  );
+  teamCard.appendChild(teamContent);
+  container.appendChild(teamCard);
+
+  async function renderTeamSection() {
+    clearNode(teamContent);
+    if (!canManage) {
+      teamContent.appendChild(
+        el('p', {
+          className: 'muted-meta',
+          style: 'margin: 0;',
+          text: 'Only Google accounts with the OWNER or ADMIN role can add or remove team members and update studio settings.',
+        })
+      );
+      return;
+    }
+
+    let members = [];
+    let requests = [];
+    try {
+      [members, requests] = await Promise.all([
+        db.listTeamMembers(),
+        db.listAccessRequests(),
+      ]);
+    } catch (err) {
+      teamContent.appendChild(
+        el('p', { className: 'field-error', text: `Could not load team list: ${err.message}` })
+      );
+      return;
+    }
+
+    // Pending access requests
+    if (requests.length > 0) {
+      const reqWrap = el('div', {
+        style: 'margin-bottom: 16px; padding: 12px; border: 1px solid #f59e0b; background: #fffbeb; border-radius: var(--radius-md);',
+      });
+      reqWrap.appendChild(
+        el('div', {
+          style: 'font-weight: 700; font-size: 13px; color: #92400e; margin-bottom: 8px;',
+          text: `Pending Access Requests (${requests.length})`,
+        })
+      );
+      for (const reqItem of requests) {
+        const reqRoleSel = el(
+          'select',
+          { className: 'form-select', style: 'min-height: 34px; width: auto; min-width: 120px;' },
+          db.TEAM_ROLES.map((r) => el('option', { value: r, text: r, selected: r === 'STAFF' }))
+        );
+        reqRoleSel.value = 'STAFF';
+        const approveBtn = el('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          text: 'Approve',
+          onClick: async () => {
+            await withSubmitLock(approveBtn, async () => {
+              try {
+                await db.approveAccessRequest(reqItem, reqRoleSel.value);
+                toast(`Approved ${reqItem.email} as ${reqRoleSel.value}.`, 'success');
+                renderTeamSection();
+              } catch (err) {
+                toast(`Could not approve: ${err.message}`, 'error');
+              }
+            });
+          },
+        });
+        const rejectBtn = el('button', {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm',
+          style: 'color: var(--status-danger);',
+          text: 'Decline',
+          onClick: async () => {
+            await withSubmitLock(rejectBtn, async () => {
+              try {
+                await db.rejectAccessRequest(reqItem.uid);
+                toast(`Declined request from ${reqItem.email}.`, 'info');
+                renderTeamSection();
+              } catch (err) {
+                toast(`Could not decline: ${err.message}`, 'error');
+              }
+            });
+          },
+        });
+        reqWrap.appendChild(
+          el('div', {
+            style: 'display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(217,119,6,0.2);',
+          }, [
+            el('div', {}, [
+              el('div', { style: 'font-weight: 600; font-size: 13.5px;', text: reqItem.email }),
+              reqItem.displayName
+                ? el('div', { className: 'muted-meta', style: 'font-size: 12px;', text: reqItem.displayName })
+                : null,
+            ]),
+            el('div', { style: 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
+              reqRoleSel,
+              approveBtn,
+              rejectBtn,
+            ]),
+          ])
+        );
+      }
+      teamContent.appendChild(reqWrap);
+    }
+
+    // Add Team Member form
+    const newEmailIn = el('input', {
+      type: 'email',
+      className: 'form-input',
+      placeholder: 'staff@gmail.com',
+    });
+    const newNameIn = el('input', {
+      type: 'text',
+      className: 'form-input',
+      placeholder: 'Name (optional)',
+    });
+    const newRoleSel = el(
+      'select',
+      { className: 'form-select' },
+      db.TEAM_ROLES.map((r) => el('option', { value: r, text: r, selected: r === 'STAFF' }))
+    );
+    newRoleSel.value = 'STAFF';
+    const addMemberBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-primary',
+      text: '+ Add Member',
+      onClick: async () => {
+        const email = newEmailIn.value.trim().toLowerCase();
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          toast('Enter a valid Google email address.', 'error');
+          return;
+        }
+        await withSubmitLock(addMemberBtn, async () => {
+          try {
+            await db.saveTeamMember({
+              email,
+              displayName: newNameIn.value.trim(),
+              role: newRoleSel.value,
+              isActive: true,
+            });
+            toast(`Added ${email} (${newRoleSel.value}). They can now sign in from any device.`, 'success');
+            renderTeamSection();
+          } catch (err) {
+            toast(`Could not add member: ${err.message}`, 'error');
+          }
+        });
+      },
+    });
+
+    teamContent.appendChild(
+      el('div', { className: 'form-grid', style: 'margin-bottom: 14px; align-items: end;' }, [
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Google Email *' }),
+          newEmailIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Name (optional)' }),
+          newNameIn,
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Role *' }),
+          newRoleSel,
+        ]),
+        el('div', { style: 'display: flex; justify-content: flex-end;' }, [addMemberBtn]),
+      ])
+    );
+
+    // Existing team table
+    if (members.length === 0) {
+      teamContent.appendChild(
+        el('p', { className: 'muted-meta', style: 'margin: 0;', text: 'No additional team members added yet.' })
+      );
+      return;
+    }
+
+    teamContent.appendChild(
+      el('div', { className: 'table-wrap' }, [
+        el('table', { className: 'data-table' }, [
+          el('thead', {}, [
+            el('tr', {}, [
+              el('th', { text: 'Email' }),
+              el('th', { text: 'Name' }),
+              el('th', { text: 'Role' }),
+              el('th', { text: 'Status' }),
+              el('th', { className: 'text-right', text: 'Action' }),
+            ]),
+          ]),
+          el(
+            'tbody',
+            {},
+            members.map((m) => {
+              const isPrimaryOwner = db.isBootstrappedOwnerEmail(m.email);
+              const roleSel = el(
+                'select',
+                { className: 'form-select', style: 'min-height: 32px; width: auto; min-width: 112px;', disabled: isPrimaryOwner },
+                db.TEAM_ROLES.map((r) => el('option', { value: r, text: r }))
+              );
+              roleSel.value = m.role;
+              roleSel.addEventListener('change', async () => {
+                try {
+                  await db.saveTeamMember({ ...m, role: roleSel.value });
+                  toast(`Updated ${m.email} to ${roleSel.value}.`, 'success');
+                } catch (err) {
+                  roleSel.value = m.role;
+                  toast(`Could not update role: ${err.message}`, 'error');
+                }
+              });
+
+              const toggleBtn = isPrimaryOwner
+                ? el('span', { className: 'muted-meta', style: 'font-size: 12px; font-weight: 600;', text: 'Primary Owner' })
+                : el('button', {
+                    type: 'button',
+                    className: 'btn btn-secondary btn-sm',
+                    text: m.isActive ? 'Disable' : 'Enable',
+                    onClick: async () => {
+                      try {
+                        await db.saveTeamMember({ ...m, isActive: !m.isActive });
+                        toast(`${m.email} ${m.isActive ? 'disabled' : 'enabled'}.`, 'success');
+                        renderTeamSection();
+                      } catch (err) {
+                        toast(`Could not update status: ${err.message}`, 'error');
+                      }
+                    },
+                  });
+
+              const removeBtn = isPrimaryOwner
+                ? null
+                : el('button', {
+                    type: 'button',
+                    className: 'btn btn-ghost btn-sm',
+                    style: 'color: var(--status-danger);',
+                    text: 'Remove',
+                    onClick: async () => {
+                      const ok = await confirmDialog({
+                        title: 'Remove Team Member?',
+                        message: `Remove ${m.email} from the shared studio database? They will immediately lose access on all devices.`,
+                        confirmLabel: 'Remove',
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      try {
+                        await db.removeTeamMember(m.email);
+                        toast(`Removed ${m.email}.`, 'success');
+                        renderTeamSection();
+                      } catch (err) {
+                        toast(`Could not remove: ${err.message}`, 'error');
+                      }
+                    },
+                  });
+
+              return el('tr', {}, [
+                el('td', { style: 'font-weight: 600; word-break: break-all;', text: m.email }),
+                el('td', { text: m.displayName || '—' }),
+                el('td', {}, [roleSel]),
+                el('td', { text: m.isActive ? 'Active' : 'Disabled' }),
+                el('td', { className: 'text-right' }, [
+                  el('div', { style: 'display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end;' }, [
+                    toggleBtn,
+                    removeBtn,
+                  ]),
+                ]),
+              ]);
+            })
+          ),
+        ]),
+      ])
+    );
+  }
+
+  renderTeamSection();
 
   // 1. Business & Tax Settings
   const legalNameIn = el('input', { type: 'text', className: 'form-input', value: settings.legalName || '', placeholder: 'e.g. K.K.AUTOSHINE' });
@@ -165,6 +451,7 @@ export async function renderSettings(container) {
     type: 'button',
     className: 'btn btn-primary',
     text: 'Save Studio Settings',
+    disabled: !canManage,
   });
 
   saveBusinessBtn.addEventListener('click', async () => {
@@ -283,6 +570,7 @@ export async function renderSettings(container) {
     type: 'button',
     className: 'btn btn-secondary',
     text: 'Save Numbering',
+    disabled: !canManage,
   });
 
   saveNumberingBtn.addEventListener('click', async () => {
@@ -364,6 +652,7 @@ export async function renderSettings(container) {
     type: 'button',
     className: 'btn btn-secondary',
     text: 'Update PINs',
+    disabled: !canManage,
   });
 
   savePinsBtn.addEventListener('click', async () => {

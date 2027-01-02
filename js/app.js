@@ -294,9 +294,29 @@ async function renderAuthOrApp() {
   }
 
   if (!db.isCloudReady()) {
-    renderLoadingState(root, 'Syncing your cloud data...');
-    await db.setCloudUser(fbUser.uid);
-    await maybeOfferLegacyMigration(fbUser.uid);
+    renderLoadingState(root, 'Checking studio access...');
+    const access = await db.checkStudioAccess(fbUser);
+    if (!access.allowed) {
+      auth.renderAccessPending(root, {
+        email: access.email || fbUser.email || '',
+        requestStatus: access.requestStatus,
+        onRequest: async () => {
+          await db.submitAccessRequest(fbUser);
+        },
+        onRecheck: async () => {
+          await renderAuthOrApp();
+        },
+        onSignOut: async () => {
+          await auth.signOutCloudAccount();
+        },
+      });
+      return;
+    }
+    renderLoadingState(root, 'Syncing shared studio data...');
+    await db.setCloudUser(fbUser.uid, { email: access.email, teamRole: access.role });
+    if (db.isBootstrappedOwnerEmail(access.email)) {
+      await maybeOfferLegacyMigration(fbUser.uid);
+    }
   }
 
   const status = await auth.initAuth(() => renderAuthOrApp());

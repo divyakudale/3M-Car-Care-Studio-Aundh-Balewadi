@@ -1,11 +1,43 @@
 {
   "entities": {
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Approved staff, manager, admin, or owner authorized to access the shared studio workspace.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "MANAGER", "STAFF"] },
+        "isActive": { "type": "boolean" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "isActive", "studioId", "addedByUid", "createdAt", "updatedAt"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Access request submitted by a signed-in Google user waiting for studio owner or admin approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "status", "studioId", "createdAt", "updatedAt"]
+    },
     "Customer": {
       "title": "Customer",
-      "description": "Studio customer record scoped to the authenticated account.",
+      "description": "Shared studio customer record.",
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "phone": { "type": "string", "maxLength": 20 },
@@ -30,6 +62,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "customerId": { "type": "integer" },
         "regNo": { "type": "string", "maxLength": 20 },
@@ -51,6 +84,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 160 },
         "category": { "type": "string", "maxLength": 80 },
@@ -74,6 +108,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "jobNo": { "type": "string", "minLength": 1, "maxLength": 40 },
         "customerId": { "type": "integer" },
@@ -100,6 +135,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "jobId": { "type": "integer" },
         "serviceId": { "type": "integer" },
@@ -128,6 +164,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "invoiceNo": { "type": "string", "minLength": 1, "maxLength": 40 },
         "jobId": { "type": "integer" },
@@ -169,6 +206,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "invoiceId": { "type": "integer" },
         "amount": { "type": "number" },
@@ -192,6 +230,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "legalName": { "type": "string", "maxLength": 160 },
         "businessName": { "type": "string", "maxLength": 160 },
@@ -225,6 +264,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "entity": { "type": "string", "maxLength": 40 },
         "entityId": { "type": "string", "maxLength": 64 },
@@ -239,9 +279,10 @@
     },
     "MetaCounters": {
       "title": "MetaCounters",
-      "description": "Atomic sequential ID allocator for collections under a user workspace.",
+      "description": "Atomic sequential ID allocator for studio collections.",
       "type": "object",
       "properties": {
+        "studioId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "nextIds": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -251,45 +292,93 @@
     }
   },
   "firestore": {
+    "/studios/{studioId}/team/{emailKey}": {
+      "schema": { "$ref": "TeamMember" },
+      "description": "Authorized team members (OWNER, ADMIN, MANAGER, STAFF) for the shared studio workspace."
+    },
+    "/studios/{studioId}/accessRequests/{uid}": {
+      "schema": { "$ref": "AccessRequest" },
+      "description": "Pending access requests from Google-authenticated users awaiting approval."
+    },
+    "/studios/{studioId}/customers/{docId}": {
+      "schema": { "$ref": "Customer" },
+      "description": "Shared customer profiles for the studio."
+    },
+    "/studios/{studioId}/vehicles/{docId}": {
+      "schema": { "$ref": "Vehicle" },
+      "description": "Shared vehicle records for the studio."
+    },
+    "/studios/{studioId}/services/{docId}": {
+      "schema": { "$ref": "Service" },
+      "description": "Shared catalog services and pricing for the studio."
+    },
+    "/studios/{studioId}/jobs/{docId}": {
+      "schema": { "$ref": "Job" },
+      "description": "Shared job cards for the studio."
+    },
+    "/studios/{studioId}/jobItems/{docId}": {
+      "schema": { "$ref": "JobItem" },
+      "description": "Shared line items attached to studio jobs."
+    },
+    "/studios/{studioId}/invoices/{docId}": {
+      "schema": { "$ref": "Invoice" },
+      "description": "Shared invoices (active and voided/retired) for the studio."
+    },
+    "/studios/{studioId}/payments/{docId}": {
+      "schema": { "$ref": "Payment" },
+      "description": "Shared payments and refunds for the studio."
+    },
+    "/studios/{studioId}/settings/{docId}": {
+      "schema": { "$ref": "Settings" },
+      "description": "Shared studio settings and PIN hashes stored at document ID 'main'."
+    },
+    "/studios/{studioId}/auditLog/{docId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Shared append-only audit trail for the studio."
+    },
+    "/studios/{studioId}/meta/{docId}": {
+      "schema": { "$ref": "MetaCounters" },
+      "description": "Shared atomic sequential ID allocator stored at document ID 'counters'."
+    },
     "/users/{uid}/customers/{docId}": {
       "schema": { "$ref": "Customer" },
-      "description": "Customer profiles belonging to the authenticated studio account."
+      "description": "Legacy per-user customer backup retained for owner migration."
     },
     "/users/{uid}/vehicles/{docId}": {
       "schema": { "$ref": "Vehicle" },
-      "description": "Vehicle records belonging to the authenticated studio account."
+      "description": "Legacy per-user vehicle backup retained for owner migration."
     },
     "/users/{uid}/services/{docId}": {
       "schema": { "$ref": "Service" },
-      "description": "Catalog services and pricing belonging to the authenticated studio account."
+      "description": "Legacy per-user service backup retained for owner migration."
     },
     "/users/{uid}/jobs/{docId}": {
       "schema": { "$ref": "Job" },
-      "description": "Job cards belonging to the authenticated studio account."
+      "description": "Legacy per-user job backup retained for owner migration."
     },
     "/users/{uid}/jobItems/{docId}": {
       "schema": { "$ref": "JobItem" },
-      "description": "Line items attached to jobs belonging to the authenticated studio account."
+      "description": "Legacy per-user job item backup retained for owner migration."
     },
     "/users/{uid}/invoices/{docId}": {
       "schema": { "$ref": "Invoice" },
-      "description": "Invoices (active and voided/retired) belonging to the authenticated studio account."
+      "description": "Legacy per-user invoice backup retained for owner migration."
     },
     "/users/{uid}/payments/{docId}": {
       "schema": { "$ref": "Payment" },
-      "description": "Payments and refunds belonging to the authenticated studio account."
+      "description": "Legacy per-user payment backup retained for owner migration."
     },
     "/users/{uid}/settings/{docId}": {
       "schema": { "$ref": "Settings" },
-      "description": "Studio settings and PIN hashes stored at document ID 'main'."
+      "description": "Legacy per-user settings backup retained for owner migration."
     },
     "/users/{uid}/auditLog/{docId}": {
       "schema": { "$ref": "AuditLog" },
-      "description": "Append-only audit trail belonging to the authenticated studio account."
+      "description": "Legacy per-user audit log backup retained for owner migration."
     },
     "/users/{uid}/meta/{docId}": {
       "schema": { "$ref": "MetaCounters" },
-      "description": "Atomic sequential ID allocator stored at document ID 'counters'."
+      "description": "Legacy per-user counter backup retained for owner migration."
     }
   }
 }

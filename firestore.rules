@@ -32,6 +32,49 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == uid;
     }
 
+    function hasVerifiedEmail() {
+      return isVerifiedUser() && request.auth.token.email is string && request.auth.token.email.size() >= 3 && request.auth.token.email.size() <= 160;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function myEmailKey() {
+      return myEmail().replace('[^a-z0-9]', '_');
+    }
+
+    function isBootstrappedOwner() {
+      return hasVerifiedEmail() && myEmail() == 'divyakudale8@gmail.com';
+    }
+
+    function myTeamDocPath(studioId) {
+      return /databases/$(database)/documents/studios/$(studioId)/team/$(myEmailKey());
+    }
+
+    function isStudioMember(studioId) {
+      return studioId == 'main' && (
+        isBootstrappedOwner() || (
+          hasVerifiedEmail()
+          && exists(myTeamDocPath(studioId))
+          && get(myTeamDocPath(studioId)).data.isActive == true
+          && get(myTeamDocPath(studioId)).data.email == myEmail()
+        )
+      );
+    }
+
+    function isStudioOwnerOrAdmin(studioId) {
+      return studioId == 'main' && (
+        isBootstrappedOwner() || (
+          hasVerifiedEmail()
+          && exists(myTeamDocPath(studioId))
+          && get(myTeamDocPath(studioId)).data.isActive == true
+          && get(myTeamDocPath(studioId)).data.email == myEmail()
+          && get(myTeamDocPath(studioId)).data.role in ['OWNER', 'ADMIN']
+        )
+      );
+    }
+
     function optStr(data, key, maxLen) {
       return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -62,7 +105,47 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // ---- Validation Blueprints ----
+    function hasValidStudioBaseFields(data, studioId) {
+      return data.studioId is string
+        && data.studioId == studioId
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdBy is string
+        && data.createdBy.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Team & Access Request Blueprints ----
+    function isValidTeamMember(data, studioId) {
+      return data.keys().hasAll(['email', 'role', 'isActive', 'studioId', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'isActive', 'studioId', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.studioId is string && data.studioId == studioId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.email == data.email.lower()
+        && optStr(data, 'displayName', 120)
+        && data.role in ['OWNER', 'ADMIN', 'MANAGER', 'STAFF']
+        && data.isActive is bool
+        && data.addedByUid is string && isValidId(data.addedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data, studioId, uid) {
+      return data.keys().hasAll(['uid', 'email', 'status', 'studioId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'status', 'studioId', 'createdAt', 'updatedAt'])
+        && data.studioId is string && data.studioId == studioId
+        && data.uid is string && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && optStr(data, 'displayName', 120)
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Validation Blueprints (Legacy /users/{uid}) ----
     function isValidCustomer(data, uid) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'altPhone', 'email', 'address', 'gstNo', 'notes', 'isWalkIn', 'isActive', 'isDeleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt'])
@@ -147,7 +230,7 @@ service cloud.firestore {
         && optNum(data, 'sqft')
         && optNum(data, 'rate')
         && optNum(data, 'grossAmount')
-        && (!( 'discountType' in data) || data.discountType == null || data.discountType in ['NONE', 'PERCENT', 'FLAT'])
+        && (!('discountType' in data) || data.discountType == null || data.discountType in ['NONE', 'PERCENT', 'FLAT'])
         && optNum(data, 'discountValue')
         && optNum(data, 'discountAmount')
         && data.amount is number
@@ -174,11 +257,11 @@ service cloud.firestore {
         && optNum(data, 'grossSubtotal')
         && optNum(data, 'lineDiscountTotal')
         && optNum(data, 'subtotal')
-        && (!( 'discountType' in data) || data.discountType == null || data.discountType in ['NONE', 'PERCENT', 'FLAT'])
+        && (!('discountType' in data) || data.discountType == null || data.discountType in ['NONE', 'PERCENT', 'FLAT'])
         && optNum(data, 'discountValue')
         && optNum(data, 'discountAmount')
         && optNum(data, 'taxableValue')
-        && (!( 'taxMode' in data) || data.taxMode == null || data.taxMode in ['INCLUSIVE', 'EXCLUSIVE', 'NONE'])
+        && (!('taxMode' in data) || data.taxMode == null || data.taxMode in ['INCLUSIVE', 'EXCLUSIVE', 'NONE'])
         && optNum(data, 'taxRate')
         && optNum(data, 'taxAmount')
         && optNum(data, 'roundOff')
@@ -241,7 +324,7 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == uid && data.ownerId == request.auth.uid
         && data.id is int && data.id >= 1
         && data.entity is string && data.entity.size() <= 40
-        && (!( 'entityId' in data) || data.entityId == null || data.entityId is int || (data.entityId is string && data.entityId.size() <= 64))
+        && (!('entityId' in data) || data.entityId == null || data.entityId is int || (data.entityId is string && data.entityId.size() <= 64))
         && data.action is string && data.action.size() <= 30
         && optMap(data, 'oldValue', 60)
         && optMap(data, 'newValue', 60)
@@ -259,7 +342,470 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // ---- Scoped User Workspace Collections ----
+    // ---- Validation Blueprints (Shared /studios/{studioId}) ----
+    function isValidStudioCustomer(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'name', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'name', 'phone', 'altPhone', 'email', 'address', 'gstNo', 'notes', 'isWalkIn', 'isActive', 'isDeleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && optStr(data, 'phone', 20)
+        && optStr(data, 'altPhone', 20)
+        && optStr(data, 'email', 160)
+        && optStr(data, 'address', 400)
+        && optStr(data, 'gstNo', 20)
+        && optStr(data, 'notes', 1000)
+        && optBool(data, 'isWalkIn')
+        && data.isActive is bool
+        && data.isDeleted is bool
+        && optStr(data, 'deletedAt', 40);
+    }
+
+    function isValidStudioVehicle(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'customerId', 'make', 'model', 'segment', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'customerId', 'regNo', 'make', 'model', 'segment', 'color', 'notes', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.customerId is int && data.customerId >= 1
+        && optStr(data, 'regNo', 20)
+        && data.make is string && data.make.size() >= 1 && data.make.size() <= 80
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 100
+        && data.segment in ['SMALL', 'MEDIUM', 'LARGE', 'XLARGE']
+        && optStr(data, 'color', 60)
+        && optStr(data, 'notes', 1000)
+        && data.isActive is bool;
+    }
+
+    function isValidStudioService(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'name', 'pricingType', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'name', 'category', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && optStr(data, 'category', 80)
+        && data.pricingType in ['FIXED', 'PER_SQFT', 'PER_SEGMENT']
+        && optNum(data, 'basePrice')
+        && optMap(data, 'segmentPrices', 10)
+        && optStr(data, 'hsnSac', 20)
+        && optNum(data, 'gstRate')
+        && optStr(data, 'notes', 1000)
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    function isValidStudioJob(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'jobNo', 'customerId', 'status', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'jobNo', 'customerId', 'vehicleId', 'status', 'jobDate', 'expectedDelivery', 'odometer', 'remarks', 'cancelReason', 'completedAt', 'deletedAt', 'invoiceId', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.jobNo is string && data.jobNo.size() >= 1 && data.jobNo.size() <= 40
+        && data.customerId is int && data.customerId >= 1
+        && optInt(data, 'vehicleId')
+        && data.status in ['OPEN', 'WIP', 'COMPLETE', 'CANCELLED']
+        && optStr(data, 'jobDate', 20)
+        && optStr(data, 'expectedDelivery', 20)
+        && optStr(data, 'odometer', 30)
+        && optStr(data, 'remarks', 1500)
+        && optStr(data, 'cancelReason', 400)
+        && optStr(data, 'completedAt', 40)
+        && optStr(data, 'deletedAt', 40)
+        && optInt(data, 'invoiceId')
+        && data.isDeleted is bool;
+    }
+
+    function isValidStudioJobItem(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'jobId', 'serviceNameSnapshot', 'pricingTypeSnapshot', 'amount', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'jobId', 'serviceId', 'serviceNameSnapshot', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.jobId is int && data.jobId >= 1
+        && optInt(data, 'serviceId')
+        && data.serviceNameSnapshot is string && data.serviceNameSnapshot.size() >= 1 && data.serviceNameSnapshot.size() <= 200
+        && optStr(data, 'hsnSac', 20)
+        && data.pricingTypeSnapshot in ['FIXED', 'PER_SQFT', 'PER_SEGMENT']
+        && optNum(data, 'qty')
+        && optNum(data, 'sqft')
+        && optNum(data, 'rate')
+        && optNum(data, 'grossAmount')
+        && (!('discountType' in data) || data.discountType == null || data.discountType in ['NONE', 'PERCENT', 'FLAT'])
+        && optNum(data, 'discountValue')
+        && optNum(data, 'discountAmount')
+        && data.amount is number
+        && optStr(data, 'segment', 20)
+        && optStr(data, 'notes', 500);
+    }
+
+    function isValidStudioInvoice(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'invoiceNo', 'customerId', 'invoiceDate', 'customerSnapshot', 'itemsSnapshot', 'grandTotal', 'paidAmount', 'balance', 'paymentStatus', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'invoiceNo', 'jobId', 'jobNoSnapshot', 'odometerSnapshot', 'customerId', 'vehicleId', 'invoiceDate', 'customerSnapshot', 'vehicleSnapshot', 'itemsSnapshot', 'grossSubtotal', 'lineDiscountTotal', 'subtotal', 'discountType', 'discountValue', 'discountAmount', 'taxableValue', 'taxMode', 'taxRate', 'taxAmount', 'roundOff', 'grandTotal', 'paidAmount', 'balance', 'paymentStatus', 'voidReason', 'voidedAt', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 40
+        && optInt(data, 'jobId')
+        && optStr(data, 'jobNoSnapshot', 40)
+        && optStr(data, 'odometerSnapshot', 30)
+        && data.customerId is int && data.customerId >= 1
+        && optInt(data, 'vehicleId')
+        && data.invoiceDate is string && data.invoiceDate.size() <= 20
+        && data.customerSnapshot is map && data.customerSnapshot.size() <= 15
+        && optMap(data, 'vehicleSnapshot', 12)
+        && data.itemsSnapshot is list && data.itemsSnapshot.size() <= 100
+        && (data.itemsSnapshot.size() == 0 || data.itemsSnapshot[0] is map)
+        && optNum(data, 'grossSubtotal')
+        && optNum(data, 'lineDiscountTotal')
+        && optNum(data, 'subtotal')
+        && (!('discountType' in data) || data.discountType == null || data.discountType in ['NONE', 'PERCENT', 'FLAT'])
+        && optNum(data, 'discountValue')
+        && optNum(data, 'discountAmount')
+        && optNum(data, 'taxableValue')
+        && (!('taxMode' in data) || data.taxMode == null || data.taxMode in ['INCLUSIVE', 'EXCLUSIVE', 'NONE'])
+        && optNum(data, 'taxRate')
+        && optNum(data, 'taxAmount')
+        && optNum(data, 'roundOff')
+        && data.grandTotal is number
+        && data.paidAmount is number
+        && data.balance is number
+        && data.paymentStatus in ['UNPAID', 'PARTIAL', 'PAID', 'VOID']
+        && optStr(data, 'voidReason', 400)
+        && optStr(data, 'voidedAt', 40)
+        && data.isDeleted is bool;
+    }
+
+    function isValidStudioPayment(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'invoiceId', 'amount', 'mode', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'invoiceId', 'amount', 'mode', 'reference', 'refNo', 'notes', 'paidAt', 'paidOn', 'isSplit', 'isRefund', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id >= 1
+        && data.invoiceId is int && data.invoiceId >= 1
+        && data.amount is number
+        && data.mode in ['CASH', 'UPI']
+        && optStr(data, 'reference', 120)
+        && optStr(data, 'refNo', 120)
+        && optStr(data, 'notes', 400)
+        && optStr(data, 'paidAt', 40)
+        && optStr(data, 'paidOn', 40)
+        && optBool(data, 'isSplit')
+        && optBool(data, 'isRefund');
+    }
+
+    function isValidStudioSettings(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'legalName', 'businessName', 'taxMode', 'taxRate', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'legalName', 'businessName', 'address', 'phone', 'stateCode', 'panNo', 'gstNo', 'defaultHsnSac', 'upiId', 'invoicePrefix', 'jobPrefix', 'numberingStyle', 'counters', 'taxMode', 'taxRate', 'footerText', 'adminPinHash', 'staffPinHash', 'catalogVersion', 'lastBackupAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasValidStudioBaseFields(data, studioId)
+        && data.id is int && data.id == 1
+        && data.legalName is string && data.legalName.size() <= 160
+        && data.businessName is string && data.businessName.size() <= 160
+        && optStr(data, 'address', 500)
+        && optStr(data, 'phone', 80)
+        && optStr(data, 'stateCode', 10)
+        && optStr(data, 'panNo', 20)
+        && optStr(data, 'gstNo', 20)
+        && optStr(data, 'defaultHsnSac', 20)
+        && optStr(data, 'upiId', 120)
+        && optStr(data, 'invoicePrefix', 16)
+        && optStr(data, 'jobPrefix', 16)
+        && optStr(data, 'numberingStyle', 20)
+        && optMap(data, 'counters', 50)
+        && data.taxMode in ['INCLUSIVE', 'EXCLUSIVE', 'NONE']
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 50
+        && optStr(data, 'footerText', 400)
+        && optStr(data, 'adminPinHash', 128)
+        && optStr(data, 'staffPinHash', 128)
+        && optNum(data, 'catalogVersion')
+        && optStr(data, 'lastBackupAt', 40);
+    }
+
+    function isValidStudioAuditLog(data, studioId) {
+      return data.keys().hasAll(['id', 'studioId', 'ownerId', 'entity', 'action', 'by', 'at', 'createdAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'entity', 'entityId', 'action', 'oldValue', 'newValue', 'by', 'at', 'createdAt'])
+        && data.studioId is string && data.studioId == studioId
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id is int && data.id >= 1
+        && data.entity is string && data.entity.size() <= 40
+        && (!('entityId' in data) || data.entityId == null || data.entityId is int || (data.entityId is string && data.entityId.size() <= 64))
+        && data.action is string && data.action.size() <= 30
+        && optMap(data, 'oldValue', 60)
+        && optMap(data, 'newValue', 60)
+        && data.by is string && data.by.size() <= 40
+        && data.at is string && data.at.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudioMetaCounters(data, studioId) {
+      return data.keys().hasAll(['studioId', 'ownerId', 'nextIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studioId', 'ownerId', 'nextIds', 'createdAt', 'updatedAt'])
+        && data.studioId is string && data.studioId == studioId
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.nextIds is map && data.nextIds.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Shared Studio Workspace Collections (/studios/main/...) ----
+    match /studios/{studioId}/team/{emailKey} {
+      allow get: if studioId == 'main' && isValidId(emailKey) && (
+        (hasVerifiedEmail() && emailKey == myEmailKey()) || isStudioOwnerOrAdmin(studioId)
+      );
+      allow list: if isStudioOwnerOrAdmin(studioId) && existing().studioId == studioId;
+      allow create: if isVerifiedUser()
+        && isValidId(emailKey)
+        && isValidTeamMember(incoming(), studioId)
+        && emailKey == incoming().email.replace('[^a-z0-9]', '_')
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioOwnerOrAdmin(studioId);
+      allow update: if isVerifiedUser()
+        && isValidId(emailKey)
+        && isValidTeamMember(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'isActive', 'addedByUid', 'updatedAt'])
+        && isStudioOwnerOrAdmin(studioId)
+        && (existing().email != 'divyakudale8@gmail.com' || isBootstrappedOwner());
+      allow delete: if isVerifiedUser()
+        && isValidId(emailKey)
+        && isStudioOwnerOrAdmin(studioId)
+        && existing().email != 'divyakudale8@gmail.com';
+    }
+
+    match /studios/{studioId}/accessRequests/{uid} {
+      allow get: if studioId == 'main' && isValidId(uid) && (
+        isOwner(uid) || isStudioOwnerOrAdmin(studioId)
+      );
+      allow list: if isStudioOwnerOrAdmin(studioId) && existing().studioId == studioId;
+      allow create: if studioId == 'main' && isValidId(uid)
+        && isOwner(uid)
+        && hasVerifiedEmail()
+        && isValidAccessRequest(incoming(), studioId, uid)
+        && incoming().email == myEmail()
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if studioId == 'main' && isValidId(uid)
+        && isValidAccessRequest(incoming(), studioId, uid)
+        && incoming().studioId == existing().studioId
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(uid) && incoming().status == 'PENDING' && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'status', 'updatedAt']))
+          || (isStudioOwnerOrAdmin(studioId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if studioId == 'main' && isValidId(uid) && (isOwner(uid) || isStudioOwnerOrAdmin(studioId));
+    }
+
+    match /studios/{studioId}/customers/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioCustomer(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioCustomer(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'altPhone', 'email', 'address', 'gstNo', 'notes', 'isWalkIn', 'isActive', 'isDeleted', 'deletedAt', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if false;
+    }
+
+    match /studios/{studioId}/vehicles/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioVehicle(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioVehicle(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'regNo', 'make', 'model', 'segment', 'color', 'notes', 'isActive', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if false;
+    }
+
+    match /studios/{studioId}/services/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioService(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioService(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if false;
+    }
+
+    match /studios/{studioId}/jobs/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioJob(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioJob(incoming(), studioId)
+        && existing().isDeleted != true
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().jobNo == existing().jobNo
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'jobDate', 'expectedDelivery', 'odometer', 'remarks', 'cancelReason', 'completedAt', 'deletedAt', 'invoiceId', 'isDeleted', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if false;
+    }
+
+    match /studios/{studioId}/jobItems/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioJobItem(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioJobItem(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().jobId == existing().jobId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['serviceId', 'serviceNameSnapshot', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if isValidId(docId) && isStudioMember(studioId);
+    }
+
+    match /studios/{studioId}/invoices/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioInvoice(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioInvoice(incoming(), studioId)
+        && existing().paymentStatus != 'VOID'
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().invoiceNo == existing().invoiceNo
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['jobNoSnapshot', 'odometerSnapshot', 'customerId', 'vehicleId', 'invoiceDate', 'customerSnapshot', 'vehicleSnapshot', 'itemsSnapshot', 'grossSubtotal', 'lineDiscountTotal', 'subtotal', 'discountType', 'discountValue', 'discountAmount', 'taxableValue', 'taxMode', 'taxRate', 'taxAmount', 'roundOff', 'grandTotal', 'paidAmount', 'balance', 'paymentStatus', 'voidReason', 'voidedAt', 'isDeleted', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if false;
+    }
+
+    match /studios/{studioId}/payments/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioPayment(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId)
+        && isValidStudioPayment(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'mode', 'reference', 'refNo', 'notes', 'paidAt', 'paidOn', 'isSplit', 'isRefund', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if isValidId(docId) && isStudioMember(studioId);
+    }
+
+    match /studios/{studioId}/settings/{docId} {
+      allow get: if isValidId(docId) && docId == 'main' && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId) && docId == 'main'
+        && isValidStudioSettings(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioOwnerOrAdmin(studioId);
+      allow update: if isValidId(docId) && docId == 'main'
+        && isValidStudioSettings(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isStudioOwnerOrAdmin(studioId) && incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'businessName', 'address', 'phone', 'stateCode', 'panNo', 'gstNo', 'defaultHsnSac', 'upiId', 'invoicePrefix', 'jobPrefix', 'numberingStyle', 'counters', 'taxMode', 'taxRate', 'footerText', 'adminPinHash', 'staffPinHash', 'catalogVersion', 'lastBackupAt', 'updatedAt']))
+          || (isStudioMember(studioId) && incoming().diff(existing()).affectedKeys().hasOnly(['counters', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /studios/{studioId}/auditLog/{docId} {
+      allow get: if isValidId(docId) && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId)
+        && isValidStudioAuditLog(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isStudioMember(studioId);
+      allow update, delete: if false;
+    }
+
+    match /studios/{studioId}/meta/{docId} {
+      allow get: if isValidId(docId) && docId == 'counters' && isStudioMember(studioId);
+      allow list: if isStudioMember(studioId) && existing().studioId == studioId;
+      allow create: if isValidId(docId) && docId == 'counters'
+        && isValidStudioMetaCounters(incoming(), studioId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStudioMember(studioId);
+      allow update: if isValidId(docId) && docId == 'counters'
+        && isValidStudioMetaCounters(incoming(), studioId)
+        && incoming().studioId == existing().studioId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nextIds', 'updatedAt'])
+        && isStudioMember(studioId);
+      allow delete: if false;
+    }
+
+    // ---- Legacy Per-User Workspace Collections (Migration Source & Backup) ----
     match /users/{uid}/customers/{docId} {
       allow get: if isOwner(uid) && isValidId(docId);
       allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;

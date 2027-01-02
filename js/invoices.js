@@ -1800,6 +1800,17 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     return mode || '';
   }
 
+  const nonRefundPayments = payments.filter((p) => p.type !== 'REFUND' && !p.isRefund);
+  const refundPayments = payments.filter((p) => p.type === 'REFUND' || p.isRefund);
+  const sumNonRefund = nonRefundPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const sumRefund = refundPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const netPaymentRowsTotal = sumNonRefund - sumRefund;
+  const hasDuplicatePaymentRows =
+    nonRefundPayments.length > 0 &&
+    (sumNonRefund > (inv.grandTotal || 0) ||
+      ((inv.paidAmount || 0) === 0 && nonRefundPayments.length > 0) ||
+      Math.abs(netPaymentRowsTotal - (inv.paidAmount || 0)) > 1);
+
   function openPaymentModal(type = 'PAYMENT') {
     const isRefund = type === 'REFUND';
     const maxPaise = isRefund ? inv.paidAmount || 0 : inv.balance || 0;
@@ -2054,6 +2065,32 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
 
             const payStore = tx.objectStore('payments');
             const auditStore = tx.objectStore('auditLog');
+
+            // Guard against double-recording a payment that already covers the invoice,
+            // and automatically remove any stale orphaned rows left from earlier failed saves.
+            const allPays = await req(payStore.getAll());
+            const existingForInv = allPays.filter((p) => p.invoiceId === currentInv.id);
+            const existingNonRefund = existingForInv.filter((p) => p.type !== 'REFUND' && !p.isRefund);
+
+            if (!isRefund) {
+              if (curPaid === 0 && existingForInv.length > 0) {
+                for (const stale of existingForInv) {
+                  await req(payStore.delete(stale.id));
+                }
+                auditStore.add({
+                  entity: 'payments',
+                  entityId: currentInv.id,
+                  action: 'DELETE',
+                  oldValue: { clearedStaleCount: existingForInv.length },
+                  newValue: null,
+                  by: role,
+                  at: now,
+                });
+              } else if (curPaid >= (currentInv.grandTotal || 0) || (curBalance <= 0 && existingNonRefund.length > 0)) {
+                throw new Error('Payment is already recorded for this invoice. Use "Change Payment Mode" to update it.');
+              }
+            }
+
             for (const entry of entries) {
               const payPayload = {
                 invoiceId: currentInv.id,
@@ -2137,6 +2174,373 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
     });
   }
 
+  function openChangePaymentModal() {
+    const targetMax = inv.grandTotal || 0;
+    const defaultTotal =
+      inv.paidAmount > 0 && inv.paidAmount <= targetMax ? inv.paidAmount : targetMax;
+
+    // Pre-fill current mode cleanly when there is 1 payment or a clean Cash+UPI split
+    let initialMode = 'CASH';
+    let initialCashPaise = 0;
+    let initialUpiPaise = 0;
+    let initialRef = '';
+    if (!hasDuplicatePaymentRows && nonRefundPayments.length === 1) {
+      const only = nonRefundPayments[0];
+      initialMode = String(only.mode || '').toUpperCase() === 'UPI' ? 'UPI' : 'CASH';
+      initialRef = only.upiRef || '';
+    } else if (!hasDuplicatePaymentRows && nonRefundPayments.length === 2) {
+      const firstMode = String(nonRefundPayments[0].mode || '').toUpperCase();
+      const secondMode = String(nonRefundPayments[1].mode || '').toUpperCase();
+      if (firstMode !== secondMode && ['CASH', 'UPI'].includes(firstMode) && ['CASH', 'UPI'].includes(secondMode)) {
+        initialMode = firstMode === 'UPI' ? 'SPLIT_UPI_CASH' : 'SPLIT_CASH_UPI';
+        const cashRow = nonRefundPayments.find((p) => String(p.mode || '').toUpperCase() === 'CASH');
+        const upiRow = nonRefundPayments.find((p) => String(p.mode || '').toUpperCase() === 'UPI');
+        initialCashPaise = cashRow?.amount || 0;
+        initialUpiPaise = upiRow?.amount || 0;
+        initialRef = upiRow?.upiRef || '';
+      }
+    }
+
+    const modeSel = el('select', { className: 'form-select' }, [
+      el('option', { value: 'CASH', text: 'Cash' }),
+      el('option', { value: 'UPI', text: 'UPI' }),
+      el('option', { value: 'SPLIT_CASH_UPI', text: 'Split Payment (Cash + UPI)' }),
+      el('option', { value: 'SPLIT_UPI_CASH', text: 'Split Payment (UPI + Cash)' }),
+    ]);
+    modeSel.value = initialMode;
+
+    const amtIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '0.01',
+      step: '0.01',
+      value: paiseToInputString(defaultTotal),
+    });
+    const amtWrap = el('div', { className: 'form-field' }, [
+      el('label', { className: 'form-label', text: `Amount (₹) — Max ${formatRupees(targetMax)}` }),
+      amtIn,
+    ]);
+
+    const splitCashIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '0.01',
+      step: '0.01',
+      placeholder: '0.00',
+      value: initialCashPaise > 0 ? paiseToInputString(initialCashPaise) : '',
+    });
+    const splitUpiIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '0.01',
+      step: '0.01',
+      placeholder: '0.00',
+      value: initialUpiPaise > 0 ? paiseToInputString(initialUpiPaise) : '',
+    });
+
+    const fillCashBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: 'min-height: 24px; padding: 0 6px; font-size: 11.5px;',
+      text: 'Fill remaining',
+    });
+    const fillUpiBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: 'min-height: 24px; padding: 0 6px; font-size: 11.5px;',
+      text: 'Fill remaining',
+    });
+
+    const splitCashWrap = el('div', { className: 'form-field' }, [
+      el('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px;' }, [
+        el('label', { className: 'form-label', text: 'Cash Amount (₹) *' }),
+        fillCashBtn,
+      ]),
+      splitCashIn,
+    ]);
+    const splitUpiWrap = el('div', { className: 'form-field' }, [
+      el('div', { style: 'display: flex; align-items: center; justify-content: space-between; gap: 6px;' }, [
+        el('label', { className: 'form-label', text: 'UPI Amount (₹) *' }),
+        fillUpiBtn,
+      ]),
+      splitUpiIn,
+    ]);
+
+    const splitContainer = el('div', { className: 'form-field is-full', hidden: true });
+    const splitFieldsGrid = el('div', { className: 'form-grid' });
+    const splitSummaryBox = el('div', { className: 'totals-box', style: 'max-width: none; margin-top: 12px;' });
+    splitContainer.appendChild(splitFieldsGrid);
+    splitContainer.appendChild(splitSummaryBox);
+
+    const refIn = el('input', {
+      type: 'text',
+      className: 'form-input mono',
+      placeholder: 'UPI reference / UTR (optional)',
+      value: initialRef,
+    });
+    const refWrap = el('div', { className: 'form-field is-full' }, [
+      el('label', { className: 'form-label', text: 'UPI Reference (Optional)' }),
+      refIn,
+    ]);
+    const errEl = el('div', { className: 'field-error' });
+
+    function isSplitMode() {
+      return modeSel.value === 'SPLIT_CASH_UPI' || modeSel.value === 'SPLIT_UPI_CASH';
+    }
+
+    function updateSplitSummary() {
+      clearNode(splitSummaryBox);
+      const cashPaise = Math.max(0, parseRupeesToPaise(splitCashIn.value || '0') ?? 0);
+      const upiPaise = Math.max(0, parseRupeesToPaise(splitUpiIn.value || '0') ?? 0);
+      const totalPaise = cashPaise + upiPaise;
+      const remainingPaise = targetMax - totalPaise;
+      const overLimit = totalPaise > targetMax;
+      const firstLabel = modeSel.value === 'SPLIT_UPI_CASH' ? 'UPI' : 'Cash';
+      const firstVal = modeSel.value === 'SPLIT_UPI_CASH' ? upiPaise : cashPaise;
+      const secondLabel = modeSel.value === 'SPLIT_UPI_CASH' ? 'Cash' : 'UPI';
+      const secondVal = modeSel.value === 'SPLIT_UPI_CASH' ? cashPaise : upiPaise;
+
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row' }, [
+          el('span', { text: firstLabel }),
+          el('span', { className: 'mono', text: formatRupees(firstVal) }),
+        ])
+      );
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row' }, [
+          el('span', { text: secondLabel }),
+          el('span', { className: 'mono', text: formatRupees(secondVal) }),
+        ])
+      );
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row is-grand' }, [
+          el('span', { text: 'Total Payment' }),
+          el('span', {
+            className: 'mono',
+            style: overLimit ? 'color: var(--status-danger);' : '',
+            text: formatRupees(totalPaise),
+          }),
+        ])
+      );
+      splitSummaryBox.appendChild(
+        el('div', { className: 'totals-row muted-meta' }, [
+          el('span', { text: overLimit ? 'Exceeds invoice total by' : 'Balance after payment' }),
+          el('span', {
+            className: 'mono',
+            style: overLimit ? 'color: var(--status-danger); font-weight: 600;' : '',
+            text: formatRupees(Math.abs(remainingPaise)),
+          }),
+        ])
+      );
+    }
+
+    function syncModeUI() {
+      const mode = modeSel.value;
+      const split = isSplitMode();
+      amtWrap.hidden = split;
+      splitContainer.hidden = !split;
+      refWrap.hidden = mode !== 'UPI' && !split;
+      if (split) {
+        clearNode(splitFieldsGrid);
+        if (mode === 'SPLIT_UPI_CASH') {
+          splitFieldsGrid.appendChild(splitUpiWrap);
+          splitFieldsGrid.appendChild(splitCashWrap);
+        } else {
+          splitFieldsGrid.appendChild(splitCashWrap);
+          splitFieldsGrid.appendChild(splitUpiWrap);
+        }
+        updateSplitSummary();
+      }
+      errEl.textContent = '';
+    }
+
+    fillCashBtn.addEventListener('click', () => {
+      const upiPaise = Math.max(0, parseRupeesToPaise(splitUpiIn.value || '0') ?? 0);
+      splitCashIn.value = paiseToInputString(Math.max(0, targetMax - upiPaise));
+      updateSplitSummary();
+    });
+    fillUpiBtn.addEventListener('click', () => {
+      const cashPaise = Math.max(0, parseRupeesToPaise(splitCashIn.value || '0') ?? 0);
+      splitUpiIn.value = paiseToInputString(Math.max(0, targetMax - cashPaise));
+      updateSplitSummary();
+    });
+
+    splitCashIn.addEventListener('input', updateSplitSummary);
+    splitUpiIn.addEventListener('input', updateSplitSummary);
+    modeSel.addEventListener('change', syncModeUI);
+    syncModeUI();
+
+    const saveBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-primary',
+      text: 'Save Payment Option',
+    });
+
+    saveBtn.addEventListener('click', async () => {
+      errEl.textContent = '';
+      let entries = [];
+      let totalPaise = 0;
+
+      if (isSplitMode()) {
+        const cashPaise = parseRupeesToPaise(splitCashIn.value || '');
+        const upiPaise = parseRupeesToPaise(splitUpiIn.value || '');
+        if (cashPaise === null || cashPaise <= 0) {
+          errEl.textContent = 'Enter a Cash amount greater than 0 (or switch to plain UPI).';
+          return;
+        }
+        if (upiPaise === null || upiPaise <= 0) {
+          errEl.textContent = 'Enter a UPI amount greater than 0 (or switch to plain Cash).';
+          return;
+        }
+        totalPaise = cashPaise + upiPaise;
+        if (totalPaise > targetMax) {
+          errEl.textContent = `Split total (${formatRupees(totalPaise)}) exceeds invoice total of ${formatRupees(targetMax)}.`;
+          return;
+        }
+        const cashEntry = { mode: 'CASH', amount: cashPaise, upiRef: '' };
+        const upiEntry = { mode: 'UPI', amount: upiPaise, upiRef: refIn.value.trim() };
+        entries = modeSel.value === 'SPLIT_UPI_CASH' ? [upiEntry, cashEntry] : [cashEntry, upiEntry];
+      } else {
+        const amtPaise = parseRupeesToPaise(amtIn.value);
+        if (amtPaise === null || amtPaise <= 0) {
+          errEl.textContent = 'Enter a valid amount greater than 0.';
+          return;
+        }
+        if (amtPaise > targetMax) {
+          errEl.textContent = `Amount exceeds invoice total of ${formatRupees(targetMax)}.`;
+          return;
+        }
+        totalPaise = amtPaise;
+        entries = [
+          {
+            mode: modeSel.value,
+            amount: amtPaise,
+            upiRef: modeSel.value === 'UPI' ? refIn.value.trim() : '',
+          },
+        ];
+      }
+
+      await withSubmitLock(saveBtn, async () => {
+        try {
+          const role = getRoleLabel().toUpperCase();
+          const now = new Date().toISOString();
+          const isSplitEntry = entries.length > 1;
+          await db.runTransaction(['payments', 'invoices', 'auditLog'], 'readwrite', async (tx, req) => {
+            const invStore = tx.objectStore('invoices');
+            const currentInv = await req(invStore.get(inv.id));
+            if (!currentInv) throw new Error('Invoice not found.');
+            if (currentInv.paymentStatus === 'VOID' || currentInv.isDeleted) {
+              throw new Error('Cannot update payment on a voided/deleted invoice.');
+            }
+            if (totalPaise > (currentInv.grandTotal || 0)) {
+              throw new Error(`Payment exceeds invoice total of ${formatRupees(currentInv.grandTotal || 0)}.`);
+            }
+
+            const payStore = tx.objectStore('payments');
+            const auditStore = tx.objectStore('auditLog');
+            const allPays = await req(payStore.getAll());
+            const existingForInv = allPays.filter((p) => p.invoiceId === currentInv.id);
+            const preservedPaidAt =
+              existingForInv[0]?.paidAt || existingForInv[0]?.paidOn || now;
+
+            // Replace ALL prior payment records on this invoice atomically so only one clean payment exists.
+            for (const oldPay of existingForInv) {
+              await req(payStore.delete(oldPay.id));
+            }
+            if (existingForInv.length > 0) {
+              auditStore.add({
+                entity: 'payments',
+                entityId: currentInv.id,
+                action: 'DELETE',
+                oldValue: { replacedCount: existingForInv.length },
+                newValue: null,
+                by: role,
+                at: now,
+              });
+            }
+
+            for (const entry of entries) {
+              const payPayload = {
+                invoiceId: currentInv.id,
+                mode: entry.mode,
+                amount: entry.amount,
+                upiRef: entry.upiRef,
+                paidAt: preservedPaidAt,
+                type: 'PAYMENT',
+                isSplit: isSplitEntry,
+                isRefund: false,
+                reason: '',
+                receivedBy: role,
+                createdBy: role,
+                createdAt: now,
+                updatedAt: now,
+              };
+              const payId = await req(payStore.add(payPayload));
+              auditStore.add({
+                entity: 'payments',
+                entityId: payId,
+                action: 'CREATE',
+                oldValue: null,
+                newValue: { ...payPayload, id: payId },
+                by: role,
+                at: now,
+              });
+            }
+
+            const nextBalance = (currentInv.grandTotal || 0) - totalPaise;
+            const nextInv = {
+              ...currentInv,
+              paidAmount: totalPaise,
+              balance: nextBalance,
+              paymentStatus: getPaymentStatus({ grandTotal: currentInv.grandTotal, paidAmount: totalPaise }),
+              updatedAt: now,
+            };
+            await req(invStore.put(nextInv));
+            auditStore.add({
+              entity: 'invoices',
+              entityId: currentInv.id,
+              action: 'UPDATE',
+              oldValue: currentInv,
+              newValue: nextInv,
+              by: role,
+              at: now,
+            });
+          });
+          closeModal(true);
+          toast('Payment mode updated cleanly.', 'success');
+          renderInvoiceDetail(container, invoiceId);
+        } catch (err) {
+          toast(`Could not update payment: ${err.message}`, 'error');
+        }
+      });
+    });
+
+    const noticeText = hasDuplicatePaymentRows
+      ? `This will remove the ${payments.length} extra/duplicate payment rows and keep only the single payment entered below.`
+      : 'This replaces the current payment entry so the payment stays recorded only once.';
+
+    openModal({
+      title: `Change Payment Mode · ${inv.invoiceNo}`,
+      body: el('div', { className: 'form-grid' }, [
+        el('div', { className: 'form-field is-full' }, [
+          el('div', { className: 'dup-alert-strip', style: 'margin: 0;' }, [
+            el('span', { className: 'dup-alert-icon', 'aria-hidden': 'true', text: '!' }),
+            el('div', { text: noticeText }),
+          ]),
+        ]),
+        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Payment Option' }), modeSel]),
+        amtWrap,
+        splitContainer,
+        refWrap,
+        el('div', { className: 'form-field is-full' }, [errEl]),
+      ]),
+      footer: [
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: () => closeModal(false) }),
+        saveBtn,
+      ],
+    });
+  }
+
   // Action bar (hidden when printing)
   container.appendChild(
     el('div', { className: 'no-print', style: 'display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;' }, [
@@ -2209,10 +2613,23 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
               },
             })
           : null,
-        inv.paymentStatus !== 'VOID' && inv.balance > 0
-          ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', text: 'Record Payment', onClick: () => openPaymentModal('PAYMENT') })
+        inv.paymentStatus !== 'VOID' && inv.balance > 0 && !hasDuplicatePaymentRows
+          ? el('button', {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              text: inv.paidAmount > 0 ? 'Record Remaining' : 'Record Payment',
+              onClick: () => openPaymentModal('PAYMENT'),
+            })
           : null,
-        inv.paymentStatus !== 'VOID' && isAdmin() && inv.paidAmount > 0
+        inv.paymentStatus !== 'VOID' && (payments.length > 0 || inv.paidAmount > 0)
+          ? el('button', {
+              type: 'button',
+              className: hasDuplicatePaymentRows ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm',
+              text: hasDuplicatePaymentRows ? 'Fix Duplicate Payments' : 'Change Payment Mode',
+              onClick: () => openChangePaymentModal(),
+            })
+          : null,
+        inv.paymentStatus !== 'VOID' && isAdmin() && inv.paidAmount > 0 && !hasDuplicatePaymentRows
           ? el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Refund', onClick: () => openPaymentModal('REFUND') })
           : null,
         inv.paymentStatus !== 'VOID'
@@ -2229,6 +2646,25 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       ]),
     ])
   );
+
+  if (inv.paymentStatus !== 'VOID' && hasDuplicatePaymentRows) {
+    container.appendChild(
+      el('div', { className: 'dup-alert-strip no-print', style: 'margin-bottom: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;' }, [
+        el('div', { style: 'display: flex; align-items: flex-start; gap: 10px; flex: 1; min-width: 220px;' }, [
+          el('span', { className: 'dup-alert-icon', 'aria-hidden': 'true', text: '!' }),
+          el('div', {
+            text: `Found ${payments.length} extra/duplicate payment rows on this invoice from an earlier failed save. Click "Fix Duplicate Payments" to replace them with one clean payment record.`,
+          }),
+        ]),
+        el('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          text: 'Fix Duplicate Payments',
+          onClick: () => openChangePaymentModal(),
+        }),
+      ])
+    );
+  }
 
   // Printable A4 Tax Invoice (matches K.K.AUTOSHINE / 3M Car Care Studio official PDF format)
   const fmtPlain = (paise) => (Math.round(Number(paise || 0)) / 100).toFixed(2);

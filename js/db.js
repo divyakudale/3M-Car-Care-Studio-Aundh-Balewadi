@@ -31,6 +31,10 @@ import {
   getFinancialYearCode,
 } from './models.js';
 
+export const STUDIO_ID = 'main';
+export const BOOTSTRAPPED_OWNER_EMAIL = 'divyakudale8@gmail.com';
+export const TEAM_ROLES = Object.freeze(['OWNER', 'ADMIN', 'MANAGER', 'STAFF']);
+
 const LEGACY_DB_NAME = 'studio_billing_db';
 const LIST_STORES = [
   'customers',
@@ -55,6 +59,8 @@ const STORE_LIMITS = {
 };
 
 let currentUid = null;
+let currentEmail = '';
+let currentTeamRole = null;
 let readyPromise = null;
 let cache = {};
 let rawTimestamps = {};
@@ -62,6 +68,22 @@ let resolvedOptimisticIso = {};
 let unsubscribers = [];
 let txChain = Promise.resolve();
 let syncNotifyTimer = null;
+
+export function emailToKey(email) {
+  return String(email || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+}
+
+export function isBootstrappedOwnerEmail(email) {
+  return String(email || '').trim().toLowerCase() === BOOTSTRAPPED_OWNER_EMAIL;
+}
+
+export function getCloudTeamRole() {
+  return currentTeamRole || 'STAFF';
+}
+
+export function canManageTeam() {
+  return currentTeamRole === 'OWNER' || currentTeamRole === 'ADMIN';
+}
 
 function resetCache() {
   cache = {};
@@ -75,12 +97,20 @@ function resetCache() {
 }
 resetCache();
 
-function userCol(uid, name) {
+function legacyUserCol(uid, name) {
   return collection(firestoreDb, 'users', uid, name);
 }
 
-function userDoc(uid, name, docId) {
+function legacyUserDoc(uid, name, docId) {
   return doc(firestoreDb, 'users', uid, name, String(docId));
+}
+
+function studioCol(name) {
+  return collection(firestoreDb, 'studios', STUDIO_ID, name);
+}
+
+function studioDoc(name, docId) {
+  return doc(firestoreDb, 'studios', STUDIO_ID, name, String(docId));
 }
 
 function docKeyForStore(storeName, id) {
@@ -160,6 +190,8 @@ function tsToIso(val) {
 }
 
 function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCreatedAtTs = null } = {}) {
+  const studioId = STUDIO_ID;
+  const ownerId = isCreate ? uid : clipStr(record.ownerId || uid, 128) || uid;
   const createdBy = clipStr(record.createdBy || 'ADMIN', 40) || 'ADMIN';
   const createdAt = isCreate
     ? serverTimestamp()
@@ -171,7 +203,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
   if (storeName === 'customers') {
     const out = {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       name: clipStr(record.name || 'Customer', 120) || 'Customer',
       phone: clipStr(record.phone, 20),
       email: clipStr(record.email, 160),
@@ -197,7 +230,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
       : 'MEDIUM';
     return {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       customerId: Math.max(1, toInt(record.customerId, 1)),
       regNo: clipStr(record.regNo, 20),
       make: clipStr(record.make || 'Unknown', 80) || 'Unknown',
@@ -217,7 +251,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
     const pType = validModes.includes(record.pricingType) ? record.pricingType : 'FIXED';
     return {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       name: clipStr(record.name || 'Service', 160) || 'Service',
       category: clipStr(record.category, 80),
       pricingType: pType,
@@ -239,7 +274,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
     const status = validStatuses.includes(record.status) ? record.status : 'OPEN';
     return {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       jobNo: clipStr(record.jobNo || '1611', 40) || '1611',
       customerId: Math.max(1, toInt(record.customerId, 1)),
       vehicleId: record.vehicleId ? Math.max(1, toInt(record.vehicleId, 1)) : null,
@@ -266,7 +302,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
     const dType = validDisc.includes(record.discountType) ? record.discountType : 'NONE';
     return {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       jobId: Math.max(1, toInt(record.jobId, 1)),
       serviceId: record.serviceId ? Math.max(1, toInt(record.serviceId, 1)) : null,
       serviceNameSnapshot: clipStr(record.serviceNameSnapshot || 'Service', 200) || 'Service',
@@ -300,7 +337,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
       : [];
     return {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       invoiceNo: clipStr(record.invoiceNo || '2020', 40) || '2020',
       jobId: record.jobId ? Math.max(1, toInt(record.jobId, 1)) : null,
       jobNoSnapshot: clipStr(record.jobNoSnapshot, 40),
@@ -343,7 +381,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
     const isRefundVal = record.type === 'REFUND' || toBool(record.isRefund, false);
     return {
       id: Math.max(1, toInt(record.id, 1)),
-      ownerId: uid,
+      studioId,
+      ownerId,
       invoiceId: Math.max(1, toInt(record.invoiceId, 1)),
       amount: toNum(record.amount, 0),
       mode,
@@ -365,7 +404,8 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
     const tMode = validTax.includes(record.taxMode) ? record.taxMode : 'INCLUSIVE';
     return {
       id: 1,
-      ownerId: uid,
+      studioId,
+      ownerId,
       legalName: clipStr(record.legalName || DEFAULT_SETTINGS.legalName, 160),
       businessName: clipStr(record.businessName || DEFAULT_SETTINGS.businessName, 160),
       address: clipStr(record.address, 500),
@@ -395,6 +435,7 @@ function sanitizeRecord(storeName, record, uid, { isCreate = false, existingCrea
   if (storeName === 'auditLog') {
     return {
       id: Math.max(1, toInt(record.id, 1)),
+      studioId,
       ownerId: uid,
       entity: clipStr(record.entity || 'app', 40),
       entityId:
@@ -448,8 +489,8 @@ function requireUid() {
 }
 
 async function allocateIds(uid, storeCounts) {
-  const path = `users/${uid}/meta/counters`;
-  const ref = userDoc(uid, 'meta', 'counters');
+  const path = `studios/${STUDIO_ID}/meta/counters`;
+  const ref = studioDoc('meta', 'counters');
   try {
     return await fsRunTransaction(firestoreDb, async (t) => {
       const snap = await t.get(ref);
@@ -467,6 +508,7 @@ async function allocateIds(uid, storeCounts) {
       }
       if (!snap.exists()) {
         t.set(ref, {
+          studioId: STUDIO_ID,
           ownerId: uid,
           nextIds,
           createdAt: serverTimestamp(),
@@ -485,11 +527,11 @@ async function allocateIds(uid, storeCounts) {
   }
 }
 
-async function resolveCreatedAtTs(uid, storeName, key) {
+async function resolveCreatedAtTs(storeName, key) {
   const cachedTs = rawTimestamps[storeName]?.get(key)?.createdAt;
   if (cachedTs instanceof Timestamp) return cachedTs;
   try {
-    const snap = await getDoc(userDoc(uid, storeName, docKeyForStore(storeName, key)));
+    const snap = await getDoc(studioDoc(storeName, docKeyForStore(storeName, key)));
     if (snap.exists()) {
       const ts = snap.data()?.createdAt;
       if (ts instanceof Timestamp) {
@@ -499,22 +541,353 @@ async function resolveCreatedAtTs(uid, storeName, key) {
       }
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${uid}/${storeName}/${docKeyForStore(storeName, key)}`);
+    handleFirestoreError(err, OperationType.GET, `studios/${STUDIO_ID}/${storeName}/${docKeyForStore(storeName, key)}`);
   }
   return null;
 }
 
-async function ensureCloudSeeded(uid) {
-  const settingsRef = userDoc(uid, 'settings', 'main');
+export async function checkStudioAccess(fbUser) {
+  if (!fbUser || !fbUser.uid) {
+    return { allowed: false, email: '', role: null, requestStatus: null };
+  }
+  const email = String(fbUser.email || '').trim().toLowerCase();
+  if (!email) {
+    return { allowed: false, email: '', role: null, requestStatus: null };
+  }
+  if (isBootstrappedOwnerEmail(email) && fbUser.emailVerified !== false) {
+    return { allowed: true, email, role: 'OWNER', requestStatus: 'APPROVED' };
+  }
+  const key = emailToKey(email);
+  try {
+    const teamSnap = await getDoc(studioDoc('team', key));
+    if (teamSnap.exists()) {
+      const data = teamSnap.data();
+      if (data.isActive === true && String(data.email || '').toLowerCase() === email) {
+        const role = TEAM_ROLES.includes(data.role) ? data.role : 'STAFF';
+        return { allowed: true, email, role, requestStatus: 'APPROVED' };
+      }
+    }
+  } catch {
+    // Denied or missing -> fall through to access request check.
+  }
+  let requestStatus = null;
+  try {
+    const reqSnap = await getDoc(studioDoc('accessRequests', fbUser.uid));
+    if (reqSnap.exists()) {
+      requestStatus = reqSnap.data()?.status || 'PENDING';
+    }
+  } catch {
+    // Ignore read error for missing request doc.
+  }
+  return { allowed: false, email, role: null, requestStatus };
+}
+
+export async function submitAccessRequest(fbUser) {
+  if (!fbUser?.uid || !fbUser?.email) {
+    throw new Error('Google sign-in required.');
+  }
+  const email = String(fbUser.email).trim().toLowerCase();
+  const displayName = clipStr(fbUser.displayName || email.split('@')[0], 120);
+  const ref = studioDoc('accessRequests', fbUser.uid);
+  const path = `studios/${STUDIO_ID}/accessRequests/${fbUser.uid}`;
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: fbUser.uid,
+        email,
+        displayName,
+        status: 'PENDING',
+        studioId: STUDIO_ID,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        displayName,
+        status: 'PENDING',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function listTeamMembers() {
+  requireUid();
+  if (!canManageTeam()) return [];
+  const q = query(
+    studioCol('team'),
+    where('studioId', '==', STUDIO_ID),
+    limit(200)
+  );
+  try {
+    const snap = await getDocs(q);
+    const list = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      list.push({
+        key: d.id,
+        email: data.email,
+        displayName: data.displayName || '',
+        role: data.role || 'STAFF',
+        isActive: data.isActive !== false,
+        addedByUid: data.addedByUid || '',
+        createdAt: tsToIso(data.createdAt),
+        updatedAt: tsToIso(data.updatedAt),
+      });
+    });
+    list.sort((a, b) => a.email.localeCompare(b.email));
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `studios/${STUDIO_ID}/team`);
+    return [];
+  }
+}
+
+export async function saveTeamMember({ email, displayName = '', role = 'STAFF', isActive = true }) {
+  const uid = requireUid();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const cleanRole = TEAM_ROLES.includes(String(role).toUpperCase()) ? String(role).toUpperCase() : 'STAFF';
+  const key = emailToKey(cleanEmail);
+  const ref = studioDoc('team', key);
+  const path = `studios/${STUDIO_ID}/team/${key}`;
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        email: cleanEmail,
+        displayName: clipStr(displayName || '', 120),
+        role: cleanRole,
+        isActive: Boolean(isActive),
+        studioId: STUDIO_ID,
+        addedByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const cur = snap.data();
+      await setDoc(ref, {
+        email: cleanEmail,
+        displayName: clipStr(displayName || cur.displayName || '', 120),
+        role: cleanRole,
+        isActive: Boolean(isActive),
+        studioId: STUDIO_ID,
+        addedByUid: uid,
+        createdAt: cur.createdAt instanceof Timestamp ? cur.createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function removeTeamMember(email) {
+  requireUid();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (isBootstrappedOwnerEmail(cleanEmail)) {
+    throw new Error('The primary studio owner cannot be removed.');
+  }
+  const key = emailToKey(cleanEmail);
+  try {
+    await deleteDoc(studioDoc('team', key));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `studios/${STUDIO_ID}/team/${key}`);
+  }
+}
+
+export async function listAccessRequests() {
+  requireUid();
+  if (!canManageTeam()) return [];
+  const q = query(
+    studioCol('accessRequests'),
+    where('studioId', '==', STUDIO_ID),
+    limit(200)
+  );
+  try {
+    const snap = await getDocs(q);
+    const list = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      if (data.status === 'PENDING') {
+        list.push({
+          uid: data.uid || d.id,
+          email: data.email || '',
+          displayName: data.displayName || '',
+          status: data.status || 'PENDING',
+          createdAt: tsToIso(data.createdAt),
+        });
+      }
+    });
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `studios/${STUDIO_ID}/accessRequests`);
+    return [];
+  }
+}
+
+export async function approveAccessRequest(reqItem, role = 'STAFF') {
+  await saveTeamMember({
+    email: reqItem.email,
+    displayName: reqItem.displayName || '',
+    role,
+    isActive: true,
+  });
+  try {
+    await updateDoc(studioDoc('accessRequests', reqItem.uid), {
+      status: 'APPROVED',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `studios/${STUDIO_ID}/accessRequests/${reqItem.uid}`);
+  }
+}
+
+export async function rejectAccessRequest(targetUid) {
+  requireUid();
+  try {
+    await updateDoc(studioDoc('accessRequests', targetUid), {
+      status: 'REJECTED',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `studios/${STUDIO_ID}/accessRequests/${targetUid}`);
+  }
+}
+
+async function ensureOwnerTeamEntry(uid, email) {
+  if (!isBootstrappedOwnerEmail(email)) return;
+  const cleanEmail = String(email).trim().toLowerCase();
+  const key = emailToKey(cleanEmail);
+  const ref = studioDoc('team', key);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        email: cleanEmail,
+        displayName: 'Studio Owner',
+        role: 'OWNER',
+        isActive: true,
+        studioId: STUDIO_ID,
+        addedByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal; bootstrapped owner still has full access via rules.
+  }
+}
+
+async function migrateLegacyCloudWorkspace(uid) {
+  const legacySettingsRef = legacyUserDoc(uid, 'settings', 'main');
+  let legacySettingsSnap;
+  try {
+    legacySettingsSnap = await getDoc(legacySettingsRef);
+  } catch {
+    return false;
+  }
+  if (!legacySettingsSnap.exists()) return false;
+
+  const ops = [];
+  ops.push({
+    ref: studioDoc('settings', 'main'),
+    data: sanitizeRecord('settings', { ...legacySettingsSnap.data(), id: 1 }, uid, { isCreate: true }),
+  });
+
+  const maxIds = {};
+  for (const storeName of LIST_STORES) {
+    let snap;
+    try {
+      const q = query(
+        legacyUserCol(uid, storeName),
+        where('ownerId', '==', uid),
+        limit(STORE_LIMITS[storeName] || 1000)
+      );
+      snap = await getDocs(q);
+    } catch {
+      continue;
+    }
+    let maxId = 0;
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      const id = Math.max(1, toInt(data.id ?? docSnap.id, 1));
+      if (id > maxId) maxId = id;
+      ops.push({
+        ref: studioDoc(storeName, id),
+        data: sanitizeRecord(storeName, { ...data, id }, uid, { isCreate: true }),
+      });
+    });
+    if (maxId > 0) maxIds[storeName] = maxId;
+  }
+
+  let legacyNextIds = {};
+  try {
+    const legacyMetaSnap = await getDoc(legacyUserDoc(uid, 'meta', 'counters'));
+    if (legacyMetaSnap.exists()) {
+      legacyNextIds = { ...(legacyMetaSnap.data()?.nextIds || {}) };
+    }
+  } catch {
+    // Ignore
+  }
+  const mergedNextIds = { ...legacyNextIds };
+  for (const [s, maxId] of Object.entries(maxIds)) {
+    mergedNextIds[s] = Math.max(toInt(mergedNextIds[s], 1), maxId + 1);
+  }
+  ops.push({
+    ref: studioDoc('meta', 'counters'),
+    data: {
+      studioId: STUDIO_ID,
+      ownerId: uid,
+      nextIds: mergedNextIds,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+  });
+
+  for (let i = 0; i < ops.length; i += 400) {
+    const chunk = ops.slice(i, i + 400);
+    const batch = writeBatch(firestoreDb);
+    for (const op of chunk) {
+      batch.set(op.ref, op.data);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/migration`);
+    }
+  }
+  return true;
+}
+
+async function ensureCloudSeeded(uid, email) {
+  await ensureOwnerTeamEntry(uid, email);
+
+  const settingsRef = studioDoc('settings', 'main');
   let settingsSnap;
   try {
     settingsSnap = await getDoc(settingsRef);
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${uid}/settings/main`);
+    handleFirestoreError(err, OperationType.GET, `studios/${STUDIO_ID}/settings/main`);
   }
 
   const now = new Date().toISOString();
   if (!settingsSnap.exists()) {
+    // Automatically migrate the primary owner's existing /users/{uid} cloud workspace once.
+    if (isBootstrappedOwnerEmail(email)) {
+      const migrated = await migrateLegacyCloudWorkspace(uid);
+      if (migrated) return;
+    }
+
+    if (!canManageTeam()) {
+      throw new Error('Studio workspace is not initialized yet. Please ask the studio owner to sign in first.');
+    }
+
     const fyCode = getFinancialYearCode(now);
     const counters = {
       [fyCode]: {
@@ -539,7 +912,7 @@ async function ensureCloudSeeded(uid) {
     const svcIds = SEED_SERVICES.map((_, idx) => idx + 1);
     for (let i = 0; i < SEED_SERVICES.length; i += 1) {
       const svcId = svcIds[i];
-      const svcRef = userDoc(uid, 'services', svcId);
+      const svcRef = studioDoc('services', svcId);
       batch.set(
         svcRef,
         sanitizeRecord(
@@ -556,8 +929,9 @@ async function ensureCloudSeeded(uid) {
       );
     }
 
-    const metaRef = userDoc(uid, 'meta', 'counters');
+    const metaRef = studioDoc('meta', 'counters');
     batch.set(metaRef, {
+      studioId: STUDIO_ID,
       ownerId: uid,
       nextIds: {
         services: SEED_SERVICES.length + 1,
@@ -569,17 +943,18 @@ async function ensureCloudSeeded(uid) {
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/settings/main`);
+      handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/settings/main`);
     }
     return;
   }
 
   // Ensure meta/counters exists even if settings/main existed.
-  const metaRef = userDoc(uid, 'meta', 'counters');
+  const metaRef = studioDoc('meta', 'counters');
   try {
     const metaSnap = await getDoc(metaRef);
     if (!metaSnap.exists()) {
       await setDoc(metaRef, {
+        studioId: STUDIO_ID,
         ownerId: uid,
         nextIds: {},
         createdAt: serverTimestamp(),
@@ -587,15 +962,15 @@ async function ensureCloudSeeded(uid) {
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/meta/counters`);
+    handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/meta/counters`);
   }
 }
 
-function attachRealtimeListeners(uid) {
+function attachRealtimeListeners() {
   detachRealtimeListeners();
 
   // Settings doc listener
-  const sRef = userDoc(uid, 'settings', 'main');
+  const sRef = studioDoc('settings', 'main');
   unsubscribers.push(
     onSnapshot(
       sRef,
@@ -605,15 +980,15 @@ function attachRealtimeListeners(uid) {
         cache.settings.set(1, hydrated);
         emitCloudSync('settings');
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/settings/main`)
+      (err) => handleFirestoreError(err, OperationType.GET, `studios/${STUDIO_ID}/settings/main`)
     )
   );
 
-  // Scoped collection listeners
+  // Shared studio collection listeners
   for (const storeName of LIST_STORES) {
     const q = query(
-      userCol(uid, storeName),
-      where('ownerId', '==', uid),
+      studioCol(storeName),
+      where('studioId', '==', STUDIO_ID),
       limit(STORE_LIMITS[storeName] || 1000)
     );
     unsubscribers.push(
@@ -641,7 +1016,7 @@ function attachRealtimeListeners(uid) {
           rawTimestamps[storeName] = tsMap;
           emitCloudSync(storeName);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/${storeName}`)
+        (err) => handleFirestoreError(err, OperationType.LIST, `studios/${STUDIO_ID}/${storeName}`)
       )
     );
   }
@@ -658,7 +1033,7 @@ function detachRealtimeListeners() {
   unsubscribers = [];
 }
 
-export async function setCloudUser(uid) {
+export async function setCloudUser(uid, { email = '', teamRole = 'STAFF' } = {}) {
   if (!uid) {
     clearCloudUser();
     return;
@@ -669,13 +1044,15 @@ export async function setCloudUser(uid) {
   detachRealtimeListeners();
   resetCache();
   currentUid = uid;
+  currentEmail = String(email || '').trim().toLowerCase();
+  currentTeamRole = TEAM_ROLES.includes(teamRole) ? teamRole : 'STAFF';
 
   readyPromise = (async () => {
-    await ensureCloudSeeded(uid);
+    await ensureCloudSeeded(uid, currentEmail);
 
     // Initial bounded fetch so cache is populated immediately.
-    const sSnap = await getDoc(userDoc(uid, 'settings', 'main')).catch((err) =>
-      handleFirestoreError(err, OperationType.GET, `users/${uid}/settings/main`)
+    const sSnap = await getDoc(studioDoc('settings', 'main')).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `studios/${STUDIO_ID}/settings/main`)
     );
     if (sSnap.exists()) {
       cache.settings.set(1, hydrateDoc('settings', sSnap));
@@ -683,10 +1060,10 @@ export async function setCloudUser(uid) {
 
     await Promise.all(
       LIST_STORES.map(async (storeName) => {
-        const path = `users/${uid}/${storeName}`;
+        const path = `studios/${STUDIO_ID}/${storeName}`;
         const q = query(
-          userCol(uid, storeName),
-          where('ownerId', '==', uid),
+          studioCol(storeName),
+          where('studioId', '==', STUDIO_ID),
           limit(STORE_LIMITS[storeName] || 1000)
         );
         try {
@@ -710,7 +1087,7 @@ export async function setCloudUser(uid) {
       })
     );
 
-    attachRealtimeListeners(uid);
+    attachRealtimeListeners();
   })();
 
   try {
@@ -725,13 +1102,17 @@ export function clearCloudUser() {
   detachRealtimeListeners();
   resetCache();
   currentUid = null;
+  currentEmail = '';
+  currentTeamRole = null;
   readyPromise = null;
 }
 
 export async function refreshFromCloud() {
   const uid = requireUid();
+  const email = currentEmail;
+  const teamRole = currentTeamRole;
   readyPromise = null;
-  await setCloudUser(uid);
+  await setCloudUser(uid, { email, teamRole });
 }
 
 export function isCloudReady() {
@@ -773,29 +1154,29 @@ export async function syncOfficialPriceList({ overwriteExisting = false } = {}) 
   const nowIso = new Date().toISOString();
   for (let i = 0; i < toCreate.length; i += 1) {
     const id = newIds[i];
-    const payload = { ...structuredClone(toCreate[i]), id, isDeleted: false, createdBy: 'SYSTEM' };
-    batch.set(userDoc(uid, 'services', id), sanitizeRecord('services', payload, uid, { isCreate: true }));
+    const payload = { ...structuredClone(toCreate[i]), id, studioId: STUDIO_ID, ownerId: uid, isDeleted: false, createdBy: 'SYSTEM' };
+    batch.set(studioDoc('services', id), sanitizeRecord('services', payload, uid, { isCreate: true }));
     cache.services.set(id, { ...payload, createdAt: nowIso, updatedAt: nowIso });
   }
   for (const { match, svc } of toUpdate) {
     const existingTs = rawTimestamps.services.get(match.id)?.createdAt || null;
-    const payload = { ...match, ...structuredClone(svc), id: match.id, isActive: true, isDeleted: false };
-    batch.set(userDoc(uid, 'services', match.id), sanitizeRecord('services', payload, uid, { isCreate: false, existingCreatedAtTs: existingTs }));
+    const payload = { ...match, ...structuredClone(svc), id: match.id, studioId: STUDIO_ID, ownerId: match.ownerId || uid, isActive: true, isDeleted: false };
+    batch.set(studioDoc('services', match.id), sanitizeRecord('services', payload, uid, { isCreate: false, existingCreatedAtTs: existingTs }));
     cache.services.set(match.id, { ...payload, updatedAt: nowIso });
   }
 
   const settings = cache.settings.get(1);
-  if (settings) {
+  if (settings && canManageTeam()) {
     const existingTs = rawTimestamps.settings.get(1)?.createdAt || null;
-    const nextSettings = { ...settings, catalogVersion: OFFICIAL_PRICE_LIST_VERSION };
-    batch.set(userDoc(uid, 'settings', 'main'), sanitizeRecord('settings', nextSettings, uid, { isCreate: false, existingCreatedAtTs: existingTs }));
+    const nextSettings = { ...settings, studioId: STUDIO_ID, ownerId: settings.ownerId || uid, catalogVersion: OFFICIAL_PRICE_LIST_VERSION };
+    batch.set(studioDoc('settings', 'main'), sanitizeRecord('settings', nextSettings, uid, { isCreate: false, existingCreatedAtTs: existingTs }));
     cache.settings.set(1, { ...nextSettings, updatedAt: nowIso });
   }
 
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/services`);
+    handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/services`);
   }
   return { added: toCreate.length, updated: toUpdate.length };
 }
@@ -835,6 +1216,7 @@ export async function add(storeName, record, actorRole = 'ADMIN') {
   const localPayload = {
     ...record,
     id,
+    studioId: STUDIO_ID,
     ownerId: uid,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -843,7 +1225,7 @@ export async function add(storeName, record, actorRole = 'ADMIN') {
 
   const batch = writeBatch(firestoreDb);
   batch.set(
-    userDoc(uid, storeName, docKeyForStore(storeName, id)),
+    studioDoc(storeName, docKeyForStore(storeName, id)),
     sanitizeRecord(storeName, localPayload, uid, { isCreate: true })
   );
 
@@ -851,6 +1233,7 @@ export async function add(storeName, record, actorRole = 'ADMIN') {
     const auditId = allocated.auditLog[0];
     const auditPayload = {
       id: auditId,
+      studioId: STUDIO_ID,
       ownerId: uid,
       entity: storeName,
       entityId: id,
@@ -860,13 +1243,13 @@ export async function add(storeName, record, actorRole = 'ADMIN') {
       by: actorRole,
       at: nowIso,
     };
-    batch.set(userDoc(uid, 'auditLog', auditId), sanitizeRecord('auditLog', auditPayload, uid, { isCreate: true }));
+    batch.set(studioDoc('auditLog', auditId), sanitizeRecord('auditLog', auditPayload, uid, { isCreate: true }));
   }
 
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/${storeName}/${id}`);
+    handleFirestoreError(err, OperationType.CREATE, `studios/${STUDIO_ID}/${storeName}/${id}`);
   }
 
   cache[storeName].set(id, structuredClone(localPayload));
@@ -898,15 +1281,16 @@ export async function update(storeName, record, actorRole = 'ADMIN', expectedUpd
     ...existing,
     ...record,
     id: key,
-    ownerId: uid,
+    studioId: STUDIO_ID,
+    ownerId: existing.ownerId || uid,
     createdAt: existing.createdAt,
     updatedAt: nowIso,
   };
-  const existingCreatedAtTs = await resolveCreatedAtTs(uid, storeName, key);
+  const existingCreatedAtTs = await resolveCreatedAtTs(storeName, key);
 
   const batch = writeBatch(firestoreDb);
   batch.set(
-    userDoc(uid, storeName, docKeyForStore(storeName, key)),
+    studioDoc(storeName, docKeyForStore(storeName, key)),
     sanitizeRecord(storeName, next, uid, { isCreate: false, existingCreatedAtTs })
   );
 
@@ -915,6 +1299,7 @@ export async function update(storeName, record, actorRole = 'ADMIN', expectedUpd
     const auditId = allocated.auditLog[0];
     const auditPayload = {
       id: auditId,
+      studioId: STUDIO_ID,
       ownerId: uid,
       entity: storeName,
       entityId: key,
@@ -924,13 +1309,13 @@ export async function update(storeName, record, actorRole = 'ADMIN', expectedUpd
       by: actorRole,
       at: nowIso,
     };
-    batch.set(userDoc(uid, 'auditLog', auditId), sanitizeRecord('auditLog', auditPayload, uid, { isCreate: true }));
+    batch.set(studioDoc('auditLog', auditId), sanitizeRecord('auditLog', auditPayload, uid, { isCreate: true }));
   }
 
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/${storeName}/${docKeyForStore(storeName, key)}`);
+    handleFirestoreError(err, OperationType.UPDATE, `studios/${STUDIO_ID}/${storeName}/${docKeyForStore(storeName, key)}`);
   }
 
   cache[storeName].set(key, structuredClone(next));
@@ -946,6 +1331,7 @@ export async function logAudit({ entity, entityId, action, oldValue = null, newV
   const nowIso = new Date().toISOString();
   const payload = {
     id,
+    studioId: STUDIO_ID,
     ownerId: uid,
     entity,
     entityId,
@@ -956,9 +1342,9 @@ export async function logAudit({ entity, entityId, action, oldValue = null, newV
     at: nowIso,
   };
   try {
-    await setDoc(userDoc(uid, 'auditLog', id), sanitizeRecord('auditLog', payload, uid, { isCreate: true }));
+    await setDoc(studioDoc('auditLog', id), sanitizeRecord('auditLog', payload, uid, { isCreate: true }));
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/auditLog/${id}`);
+    handleFirestoreError(err, OperationType.CREATE, `studios/${STUDIO_ID}/auditLog/${id}`);
   }
   cache.auditLog.set(id, { ...payload, createdAt: nowIso, updatedAt: nowIso });
   return id;
@@ -973,7 +1359,7 @@ export async function remove(storeName, id, actorRole = 'ADMIN') {
   if (!existing) return;
 
   const batch = writeBatch(firestoreDb);
-  batch.delete(userDoc(uid, storeName, key));
+  batch.delete(studioDoc(storeName, key));
 
   if (storeName !== 'auditLog') {
     const allocated = await allocateIds(uid, { auditLog: 1 });
@@ -981,6 +1367,7 @@ export async function remove(storeName, id, actorRole = 'ADMIN') {
     const nowIso = new Date().toISOString();
     const auditPayload = {
       id: auditId,
+      studioId: STUDIO_ID,
       ownerId: uid,
       entity: storeName,
       entityId: key,
@@ -990,13 +1377,13 @@ export async function remove(storeName, id, actorRole = 'ADMIN') {
       by: actorRole,
       at: nowIso,
     };
-    batch.set(userDoc(uid, 'auditLog', auditId), sanitizeRecord('auditLog', auditPayload, uid, { isCreate: true }));
+    batch.set(studioDoc('auditLog', auditId), sanitizeRecord('auditLog', auditPayload, uid, { isCreate: true }));
   }
 
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/${storeName}/${key}`);
+    handleFirestoreError(err, OperationType.DELETE, `studios/${STUDIO_ID}/${storeName}/${key}`);
   }
 
   cache[storeName].delete(key);
@@ -1126,6 +1513,7 @@ export async function runTransaction(storeNames, _mode, callback) {
           const payload = {
             ...record,
             id,
+            studioId: STUDIO_ID,
             ownerId: uid,
             createdAt: record.createdAt || nowIso,
             updatedAt: nowIso,
@@ -1136,12 +1524,14 @@ export async function runTransaction(storeNames, _mode, callback) {
         },
         put: async (record) => {
           const key = storeName === 'settings' ? 1 : Number(record.id);
-          const exists = working.get(storeName)?.has(key);
+          const existingRec = working.get(storeName)?.get(key);
+          const exists = Boolean(existingRec);
           const nowIso = new Date().toISOString();
           const payload = {
             ...record,
             id: key,
-            ownerId: uid,
+            studioId: STUDIO_ID,
+            ownerId: exists ? (existingRec.ownerId || record.ownerId || uid) : uid,
             updatedAt: nowIso,
           };
           working.get(storeName)?.set(key, structuredClone(payload));
@@ -1162,13 +1552,19 @@ export async function runTransaction(storeNames, _mode, callback) {
     if (pendingWrites.length > 0) {
       const batch = writeBatch(firestoreDb);
       for (const w of pendingWrites) {
-        const ref = userDoc(uid, w.storeName, docKeyForStore(w.storeName, w.id));
+        const ref = studioDoc(w.storeName, docKeyForStore(w.storeName, w.id));
         if (w.op === 'delete') {
           batch.delete(ref);
+        } else if (w.storeName === 'settings' && w.op === 'update') {
+          // Targeted counters-only update allows STAFF/MANAGER to increment doc numbers safely.
+          batch.update(ref, {
+            counters: trimMap(w.payload.counters || {}, 50),
+            updatedAt: serverTimestamp(),
+          });
         } else {
           const existingTs =
             w.op === 'update'
-              ? await resolveCreatedAtTs(uid, w.storeName, w.id)
+              ? await resolveCreatedAtTs(w.storeName, w.id)
               : null;
           batch.set(
             ref,
@@ -1182,7 +1578,7 @@ export async function runTransaction(storeNames, _mode, callback) {
       try {
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/batch`);
+        handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/batch`);
       }
 
       // Sync local cache after commit succeeds.
@@ -1277,14 +1673,14 @@ export async function importLegacyLocalData() {
       if (legacySettings) {
         const existingTs = rawTimestamps.settings.get(1)?.createdAt || null;
         ops.push({
-          ref: userDoc(uid, 'settings', 'main'),
+          ref: studioDoc('settings', 'main'),
           data: sanitizeRecord('settings', { ...legacySettings, id: 1 }, uid, {
             isCreate: !existingTs,
             existingCreatedAtTs: existingTs,
           }),
           storeName,
           id: 1,
-          local: { ...legacySettings, id: 1, ownerId: uid },
+          local: { ...legacySettings, id: 1, studioId: STUDIO_ID, ownerId: uid },
         });
       }
       continue;
@@ -1296,14 +1692,14 @@ export async function importLegacyLocalData() {
       if (id > maxId) maxId = id;
       const existingTs = rawTimestamps[storeName]?.get(id)?.createdAt || null;
       ops.push({
-        ref: userDoc(uid, storeName, id),
+        ref: studioDoc(storeName, id),
         data: sanitizeRecord(storeName, { ...row, id }, uid, {
           isCreate: !existingTs,
           existingCreatedAtTs: existingTs,
         }),
         storeName,
         id,
-        local: { ...row, id, ownerId: uid },
+        local: { ...row, id, studioId: STUDIO_ID, ownerId: uid },
       });
     }
     maxIds[storeName] = maxId;
@@ -1321,7 +1717,7 @@ export async function importLegacyLocalData() {
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/migration`);
+      handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/migration`);
     }
     for (const op of chunk) {
       cache[op.storeName]?.set(op.id, structuredClone(op.local));
@@ -1330,7 +1726,7 @@ export async function importLegacyLocalData() {
 
   // Advance meta/counters past every imported numeric ID.
   if (Object.keys(maxIds).length > 0) {
-    const metaRef = userDoc(uid, 'meta', 'counters');
+    const metaRef = studioDoc('meta', 'counters');
     try {
       await fsRunTransaction(firestoreDb, async (t) => {
         const snap = await t.get(metaRef);
@@ -1339,13 +1735,13 @@ export async function importLegacyLocalData() {
           curNext[storeName] = Math.max(toInt(curNext[storeName], 1), maxId + 1);
         }
         if (!snap.exists()) {
-          t.set(metaRef, { ownerId: uid, nextIds: curNext, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          t.set(metaRef, { studioId: STUDIO_ID, ownerId: uid, nextIds: curNext, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
         } else {
           t.update(metaRef, { nextIds: curNext, updatedAt: serverTimestamp() });
         }
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/meta/counters`);
+      handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/meta/counters`);
     }
   }
 

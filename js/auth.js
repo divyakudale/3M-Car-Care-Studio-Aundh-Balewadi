@@ -184,10 +184,102 @@ export function renderGoogleSignIn(root, onSignedIn) {
         el('p', {
           className: 'muted-meta',
           style: 'margin: 0 0 18px; line-height: 1.5; font-size: 13.5px;',
-          text: 'Sign in with your Google account to sync customers, jobs, and invoices securely across your computer, tablet, and phone.',
+          text: 'Sign in with your approved Google account (Owner, Admin, Manager, or Staff) to access the live shared 3M Car Care Studio data across all devices.',
         }),
         googleBtn,
         errorEl,
+      ]),
+    ])
+  );
+}
+
+// Screen shown to signed-in Google accounts that are not yet approved for the shared studio workspace.
+export function renderAccessPending(root, { email = '', requestStatus = null, onRequest, onRecheck, onSignOut }) {
+  clearNode(root);
+  const statusMsg =
+    requestStatus === 'PENDING'
+      ? 'Your access request has been sent. Ask the Studio Owner or Admin to approve it in Settings → Team & Multi-Device Access.'
+      : requestStatus === 'REJECTED'
+        ? 'Your previous access request was declined. Contact the Studio Owner or submit a new request.'
+        : 'This Google account is not yet authorized to view the studio data. Ask the Studio Owner or Admin to add this email in Settings → Team & Multi-Device Access, or send a request below.';
+
+  const feedbackEl = el('p', { className: 'auth-error', text: '' });
+
+  const requestBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-primary',
+    style: 'width: 100%; min-height: 44px;',
+    text: requestStatus === 'PENDING' ? 'Request Already Sent' : 'Request Studio Access',
+    disabled: requestStatus === 'PENDING',
+  });
+  requestBtn.addEventListener('click', async () => {
+    feedbackEl.textContent = '';
+    requestBtn.disabled = true;
+    const prev = requestBtn.textContent;
+    requestBtn.textContent = 'Sending request...';
+    try {
+      await onRequest();
+      requestBtn.textContent = 'Request Sent';
+      toast('Access request sent to the Studio Owner.', 'success');
+    } catch (err) {
+      requestBtn.disabled = false;
+      requestBtn.textContent = prev;
+      feedbackEl.textContent = err?.message || 'Could not send access request.';
+    }
+  });
+
+  const recheckBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-secondary',
+    style: 'flex: 1;',
+    text: 'Check Again',
+    onClick: async () => {
+      feedbackEl.textContent = '';
+      recheckBtn.disabled = true;
+      try {
+        await onRecheck();
+      } catch (err) {
+        feedbackEl.textContent = err?.message || 'Could not verify access.';
+      } finally {
+        recheckBtn.disabled = false;
+      }
+    },
+  });
+
+  const switchBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-ghost',
+    style: 'flex: 1;',
+    text: 'Switch Account',
+    onClick: async () => {
+      await onSignOut();
+    },
+  });
+
+  root.appendChild(
+    el('div', { className: 'auth-screen' }, [
+      el('div', { className: 'auth-card' }, [
+        el('div', { className: 'auth-brand' }, [
+          el('div', { className: 'auth-logo', text: '3M' }),
+          el('div', {}, [
+            el('h1', { className: 'auth-title', text: 'Approval Required' }),
+            el('p', { className: 'auth-subtitle', text: '3M Car Care Studio · Shared Workspace' }),
+          ]),
+        ]),
+        el('div', {
+          style: 'background: var(--bg-canvas); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); padding: 10px 12px; margin-bottom: 14px; font-size: 13px;',
+        }, [
+          el('div', { className: 'muted-meta', style: 'font-size: 11.5px; margin-bottom: 2px;', text: 'Signed in as' }),
+          el('div', { style: 'font-weight: 600; word-break: break-all;', text: email || 'Unknown account' }),
+        ]),
+        el('p', {
+          className: 'muted-meta',
+          style: 'margin: 0 0 16px; line-height: 1.5; font-size: 13.5px;',
+          text: statusMsg,
+        }),
+        requestBtn,
+        el('div', { style: 'display: flex; gap: 8px; margin-top: 10px;' }, [recheckBtn, switchBtn]),
+        feedbackEl,
       ]),
     ])
   );
