@@ -4,7 +4,7 @@
 // invoices (2 pages naturally for 4+ items), and zero HTTP links or browser footers.
 import { jsPDF } from 'jspdf';
 import { formatDateIST } from './format.js';
-import { computeGstBreakup, formatInvoiceItemName, toPlainDocNumber } from './models.js';
+import { computeGstBreakup, formatInvoiceItemName, getInvoiceSectionHeading, isProductsOnlyInvoice, toPlainDocNumber } from './models.js';
 import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
 const PAGE_W = 595.28;
@@ -129,21 +129,29 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
   doc.setFontSize(11.25);
   doc.text('TAX INVOICE', CENTER_X, 178 + addrShift, { align: 'center' });
 
+  const productsOnly = isProductsOnlyInvoice(inv);
+  const plainJobNo = toPlainDocNumber(inv.jobNoSnapshot);
+
   drawCenteredLabelVal(doc, CENTER_X, 203.5 + addrShift, 'Tax Invoice No : ', toPlainDocNumber(inv.invoiceNo));
-  drawCenteredLabelVal(doc, CENTER_X, 217 + addrShift, 'Job No : ', toPlainDocNumber(inv.jobNoSnapshot) || '-');
+  let metaTop = 244 + addrShift;
+  if (!productsOnly || plainJobNo) {
+    drawCenteredLabelVal(doc, CENTER_X, 217 + addrShift, 'Job No : ', plainJobNo || '-');
+  } else {
+    metaTop = 232 + addrShift;
+  }
 
   // 3. Two-Column Customer & Vehicle Block (exact right-column x = 426.2 from reference PDF)
   const leftX = LEFT;
   const rightX = 426.2;
 
-  function drawMeta(x, baselineY, label, value, { boldVal = false, valSize = 10.5, wrap = false } = {}) {
+  function drawMeta(x, baselineY, label, value, { boldVal = false, valSize = 10.5, wrap = false, fullWidth = false } = {}) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11.25);
     doc.text(label, x, baselineY);
     const lw = doc.getTextWidth(label);
     doc.setFont('helvetica', boldVal ? 'bold' : 'normal');
     doc.setFontSize(boldVal ? 11.25 : valSize);
-    const maxW = x < rightX ? rightX - x - lw - 12 : RIGHT - x - lw;
+    const maxW = fullWidth || x >= rightX ? RIGHT - x - lw : rightX - x - lw - 12;
     const textVal = String(value || '');
     if (textVal) {
       const lines = doc.splitTextToSize(textVal, Math.max(40, maxW));
@@ -159,33 +167,34 @@ export function buildInvoicePdfDoc(inv, payments = [], settings = {}) {
 
   const invDateStr = inv.invoiceDate ? `${formatDateIST(inv.invoiceDate)}.` : '';
   const custAddr = inv.customerSnapshot?.address ? inv.customerSnapshot.address : ',,';
-  const metaTop = 244 + addrShift;
-  drawMeta(leftX, metaTop, 'Date:', invDateStr, { valSize: 10.5 });
-  drawMeta(leftX, metaTop + 21, 'Name:', inv.customerSnapshot?.name || '', { boldVal: true, valSize: 11.25 });
-  drawMeta(leftX, metaTop + 42, 'Phone-no:', inv.customerSnapshot?.phone || '', { valSize: 10.5 });
-  drawMeta(leftX, metaTop + 61.5, 'Email:', inv.customerSnapshot?.email || '', { valSize: 10.5 });
-  drawMeta(leftX, metaTop + 81, 'Address:', custAddr, { valSize: 10.5 });
-  drawMeta(leftX, metaTop + 100.5, 'GST:', inv.customerSnapshot?.gstNo || '', { valSize: 10.5 });
+  drawMeta(leftX, metaTop, 'Date:', invDateStr, { valSize: 10.5, fullWidth: productsOnly });
+  drawMeta(leftX, metaTop + 21, 'Name:', inv.customerSnapshot?.name || '', { boldVal: true, valSize: 11.25, fullWidth: productsOnly });
+  drawMeta(leftX, metaTop + 42, 'Phone-no:', inv.customerSnapshot?.phone || '', { valSize: 10.5, fullWidth: productsOnly });
+  drawMeta(leftX, metaTop + 61.5, 'Email:', inv.customerSnapshot?.email || '', { valSize: 10.5, fullWidth: productsOnly });
+  drawMeta(leftX, metaTop + 81, 'Address:', custAddr, { valSize: 10.5, fullWidth: productsOnly });
+  drawMeta(leftX, metaTop + 100.5, 'GST:', inv.customerSnapshot?.gstNo || '', { valSize: 10.5, fullWidth: productsOnly });
 
-  let rY = metaTop;
-  rY += drawMeta(rightX, rY, 'Make:', inv.vehicleSnapshot?.make || '', { valSize: 10.5 });
-  rY += 21;
-  rY += drawMeta(rightX, rY, 'Model:', inv.vehicleSnapshot?.model || '', { valSize: 10.5, wrap: true });
-  rY += 21;
-  drawMeta(rightX, rY, 'Reg-no:', inv.vehicleSnapshot?.regNo || '', { valSize: 10.5 });
-  drawMeta(
-    rightX,
-    rY + 19.5,
-    'Odometer:',
-    inv.odometerSnapshot ? ` ${inv.odometerSnapshot}` : ' -',
-    { valSize: 10.5 }
-  );
+  if (!productsOnly) {
+    let rY = metaTop;
+    rY += drawMeta(rightX, rY, 'Make:', inv.vehicleSnapshot?.make || '', { valSize: 10.5 });
+    rY += 21;
+    rY += drawMeta(rightX, rY, 'Model:', inv.vehicleSnapshot?.model || '', { valSize: 10.5, wrap: true });
+    rY += 21;
+    drawMeta(rightX, rY, 'Reg-no:', inv.vehicleSnapshot?.regNo || '', { valSize: 10.5 });
+    drawMeta(
+      rightX,
+      rY + 19.5,
+      'Odometer:',
+      inv.odometerSnapshot ? ` ${inv.odometerSnapshot}` : ' -',
+      { valSize: 10.5 }
+    );
+  }
 
-  // 4. SERVICE / TREATMENT Heading & Table (seamless solid #dbdbdb header)
+  // 4. SERVICE / TREATMENT / PRODUCTS Heading & Table (seamless solid #dbdbdb header)
   const svcHeadingY = metaTop + 114;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.text('SERVICE / TREATMENT', CENTER_X, svcHeadingY, { align: 'center' });
+  doc.text(getInvoiceSectionHeading(inv), CENTER_X, svcHeadingY, { align: 'center' });
 
   // Column widths summing to 527.81 pt (clean sans-serif proportions matching reference PDF)
   const svcCells = [

@@ -181,11 +181,12 @@ service cloud.firestore {
 
     function isValidService(data, uid) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'pricingType', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'itemKind', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
         && hasValidBaseFields(data, uid)
         && data.id is int && data.id >= 1
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && optStr(data, 'category', 80)
+        && (!('itemKind' in data) || data.itemKind == null || data.itemKind in ['SERVICE', 'PRODUCT'])
         && data.pricingType in ['FIXED', 'PER_SQFT', 'PER_SEGMENT']
         && optNum(data, 'basePrice')
         && optMap(data, 'segmentPrices', 10)
@@ -218,12 +219,13 @@ service cloud.firestore {
 
     function isValidJobItem(data, uid) {
       return data.keys().hasAll(['id', 'ownerId', 'jobId', 'serviceNameSnapshot', 'pricingTypeSnapshot', 'amount', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'jobId', 'serviceId', 'serviceNameSnapshot', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'jobId', 'serviceId', 'serviceNameSnapshot', 'itemKind', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
         && hasValidBaseFields(data, uid)
         && data.id is int && data.id >= 1
         && data.jobId is int && data.jobId >= 1
         && optInt(data, 'serviceId')
         && data.serviceNameSnapshot is string && data.serviceNameSnapshot.size() >= 1 && data.serviceNameSnapshot.size() <= 200
+        && (!('itemKind' in data) || data.itemKind == null || data.itemKind in ['SERVICE', 'PRODUCT'])
         && optStr(data, 'hsnSac', 20)
         && data.pricingTypeSnapshot in ['FIXED', 'PER_SQFT', 'PER_SEGMENT']
         && optNum(data, 'qty')
@@ -378,11 +380,12 @@ service cloud.firestore {
 
     function isValidStudioService(data, studioId) {
       return data.keys().hasAll(['id', 'studioId', 'ownerId', 'name', 'pricingType', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'name', 'category', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'name', 'category', 'itemKind', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'createdBy', 'createdAt', 'updatedAt'])
         && hasValidStudioBaseFields(data, studioId)
         && data.id is int && data.id >= 1
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && optStr(data, 'category', 80)
+        && (!('itemKind' in data) || data.itemKind == null || data.itemKind in ['SERVICE', 'PRODUCT'])
         && data.pricingType in ['FIXED', 'PER_SQFT', 'PER_SEGMENT']
         && optNum(data, 'basePrice')
         && optMap(data, 'segmentPrices', 10)
@@ -415,12 +418,13 @@ service cloud.firestore {
 
     function isValidStudioJobItem(data, studioId) {
       return data.keys().hasAll(['id', 'studioId', 'ownerId', 'jobId', 'serviceNameSnapshot', 'pricingTypeSnapshot', 'amount', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'jobId', 'serviceId', 'serviceNameSnapshot', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studioId', 'ownerId', 'jobId', 'serviceId', 'serviceNameSnapshot', 'itemKind', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
         && hasValidStudioBaseFields(data, studioId)
         && data.id is int && data.id >= 1
         && data.jobId is int && data.jobId >= 1
         && optInt(data, 'serviceId')
         && data.serviceNameSnapshot is string && data.serviceNameSnapshot.size() >= 1 && data.serviceNameSnapshot.size() <= 200
+        && (!('itemKind' in data) || data.itemKind == null || data.itemKind in ['SERVICE', 'PRODUCT'])
         && optStr(data, 'hsnSac', 20)
         && data.pricingTypeSnapshot in ['FIXED', 'PER_SQFT', 'PER_SEGMENT']
         && optNum(data, 'qty')
@@ -656,7 +660,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'itemKind', 'pricingType', 'basePrice', 'segmentPrices', 'hsnSac', 'gstRate', 'notes', 'isActive', 'isDeleted', 'updatedAt'])
         && isStudioMember(studioId);
       allow delete: if false;
     }
@@ -701,7 +705,7 @@ service cloud.firestore {
         && incoming().jobId == existing().jobId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['serviceId', 'serviceNameSnapshot', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['serviceId', 'serviceNameSnapshot', 'itemKind', 'hsnSac', 'pricingTypeSnapshot', 'qty', 'sqft', 'rate', 'grossAmount', 'discountType', 'discountValue', 'discountAmount', 'amount', 'segment', 'notes', 'updatedAt'])
         && isStudioMember(studioId);
       allow delete: if isValidId(docId) && isStudioMember(studioId);
     }

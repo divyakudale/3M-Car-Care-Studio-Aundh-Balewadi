@@ -1,7 +1,7 @@
 // Services, Treatments & Products Master Catalog (Official 3M PDF Price List + Custom CRUD).
 import * as db from './db.js';
 import { getRoleLabel, isAdmin } from './auth.js';
-import { PRICING_TYPES, SEGMENTS, SEGMENT_LABELS, validateServiceInput } from './models.js';
+import { PRICING_TYPES, SEGMENTS, SEGMENT_LABELS, isProductItem, validateServiceInput } from './models.js';
 import { formatRupees, paiseToInputString } from './format.js';
 import {
   el,
@@ -48,27 +48,36 @@ function formatSegmentBreakdown(svc) {
   return SEGMENTS.map((k) => `${SEGMENT_LABELS[k][0]}: ${formatRupees(seg[k] || 0, false).replace(/\.00$/, '')}`).join(' · ');
 }
 
-export function openServiceModal({ service = null, onSaved = null }) {
+export function openServiceModal({ service = null, defaultKind = 'SERVICE', onSaved = null }) {
   const isEdit = Boolean(service);
+  let activeKind = isEdit
+    ? isProductItem(service) ? 'PRODUCT' : 'SERVICE'
+    : defaultKind === 'PRODUCT' ? 'PRODUCT' : 'SERVICE';
+
+  const svcKindBtn = el('button', {
+    type: 'button',
+    className: `segmented-btn ${activeKind === 'SERVICE' ? 'is-active' : ''}`,
+    text: '1. Add Service / Treatment',
+  });
+  const prodKindBtn = el('button', {
+    type: 'button',
+    className: `segmented-btn ${activeKind === 'PRODUCT' ? 'is-active' : ''}`,
+    text: '2. Add Product',
+  });
 
   const nameIn = el('input', {
     type: 'text',
     className: 'form-input',
-    placeholder: 'e.g. PPF 100 Gloss, 3M Nomad Mats',
+    placeholder: activeKind === 'PRODUCT' ? 'e.g. 3M Nomad Mats, Car Perfume' : 'e.g. PPF 100 Gloss, Ceramic Coating',
     value: service?.name || '',
   });
-  const kindSelect = el('select', { className: 'form-select' }, [
-    el('option', { value: 'SERVICE', text: 'Service / Treatment' }),
-    el('option', { value: 'PRODUCT', text: 'Product' }),
-  ]);
-  kindSelect.value = service?.itemKind || 'SERVICE';
 
   const categorySelect = el(
     'select',
     { className: 'form-select' },
     CATEGORIES.map((c) => el('option', { value: c, text: c }))
   );
-  categorySelect.value = service?.category || 'Other';
+  categorySelect.value = service?.category || (activeKind === 'PRODUCT' ? 'Product' : 'Other');
 
   const pricingSelect = el(
     'select',
@@ -80,7 +89,7 @@ export function openServiceModal({ service = null, onSaved = null }) {
       })
     )
   );
-  pricingSelect.value = service?.pricingType || 'PER_SEGMENT';
+  pricingSelect.value = service?.pricingType || (activeKind === 'PRODUCT' ? 'FIXED' : 'PER_SEGMENT');
 
   const basePriceIn = el('input', {
     type: 'number',
@@ -132,6 +141,36 @@ export function openServiceModal({ service = null, onSaved = null }) {
   pricingSelect.addEventListener('change', syncPricingFields);
   syncPricingFields();
 
+  function syncKindUI() {
+    svcKindBtn.classList.toggle('is-active', activeKind === 'SERVICE');
+    prodKindBtn.classList.toggle('is-active', activeKind === 'PRODUCT');
+    nameIn.placeholder = activeKind === 'PRODUCT' ? 'e.g. 3M Nomad Mats, Car Perfume' : 'e.g. PPF 100 Gloss, Ceramic Coating';
+    if (activeKind === 'PRODUCT') {
+      if (!isEdit) {
+        categorySelect.value = 'Product';
+        pricingSelect.value = 'FIXED';
+      }
+      hintEl.textContent = 'Products are billed without a vehicle segment on invoices. For product-only sales, use the Products tab.';
+    } else {
+      if (!isEdit && categorySelect.value === 'Product') {
+        categorySelect.value = 'Other';
+        pricingSelect.value = 'PER_SEGMENT';
+      }
+      hintEl.textContent = 'Changing prices only affects new jobs and invoices.';
+    }
+    syncPricingFields();
+  }
+  const hintEl = el('div', { className: 'field-hint', text: 'Changing prices only affects new jobs and invoices.' });
+  svcKindBtn.addEventListener('click', () => {
+    activeKind = 'SERVICE';
+    syncKindUI();
+  });
+  prodKindBtn.addEventListener('click', () => {
+    activeKind = 'PRODUCT';
+    syncKindUI();
+  });
+  syncKindUI();
+
   const saveBtn = el('button', {
     type: 'button',
     className: 'btn btn-primary',
@@ -142,7 +181,7 @@ export function openServiceModal({ service = null, onSaved = null }) {
     errorBox.textContent = '';
     const check = validateServiceInput({
       name: nameIn.value,
-      itemKind: kindSelect.value,
+      itemKind: activeKind,
       category: categorySelect.value,
       pricingType: pricingSelect.value,
       basePrice: basePriceIn.value,
@@ -194,14 +233,16 @@ export function openServiceModal({ service = null, onSaved = null }) {
   openModal({
     title: isEdit ? `Edit · ${service.name}` : 'Add Service / Treatment / Product',
     body: el('div', { className: 'form-grid' }, [
+      el('div', { className: 'form-field is-full' }, [
+        el('div', { className: 'segmented', style: 'width: 100%; display: grid; grid-template-columns: 1fr 1fr;' }, [svcKindBtn, prodKindBtn]),
+      ]),
       el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Name *' }), nameIn]),
-      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Type' }), kindSelect]),
       el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Category' }), categorySelect]),
-      el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Pricing Type' }), pricingSelect]),
+      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Pricing Type' }), pricingSelect]),
       fixedBox,
       segmentBox,
       el('div', { className: 'form-field is-full' }, [
-        el('div', { className: 'field-hint', text: 'Changing prices only affects new jobs and invoices.' }),
+        hintEl,
         errorBox,
       ]),
     ]),
@@ -292,7 +333,12 @@ export async function renderServices(container) {
             rows.map((svc) =>
               el('tr', {}, [
                 el('td', {}, [
-                  el('div', { style: 'font-weight: 600;', text: svc.name }),
+                  el('div', { style: 'display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600;' }, [
+                    el('span', { text: svc.name }),
+                    isProductItem(svc)
+                      ? el('span', { className: 'status-tag status-inactive', style: 'font-size: 10.5px; padding: 1px 7px;', text: 'Product' })
+                      : null,
+                  ]),
                   svc.pricingType === 'PER_SEGMENT'
                     ? el('div', { className: 'muted-meta mono', text: formatSegmentBreakdown(svc) })
                     : null,

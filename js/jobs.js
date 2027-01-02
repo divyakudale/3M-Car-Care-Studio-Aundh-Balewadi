@@ -6,6 +6,7 @@ import {
   canMoveJobStatus,
   formatSegmentLabel,
   getFinancialYearCode,
+  isProductItem,
   normalizeSegment,
   parseRupeesToPaise,
   resolveServiceRate,
@@ -76,23 +77,78 @@ export async function openJobItemModal({ job, vehicle, item = null, onSaved }) {
   const isEdit = Boolean(item);
   const segment = normalizeSegment(vehicle?.segment || 'MEDIUM');
   let activeMode = item?.pricingTypeSnapshot || 'FIXED';
+  const matchedInitSvc = item?.serviceId ? services.find((s) => s.id === item.serviceId) : null;
+  let activeKind = isEdit
+    ? (isProductItem(item) || isProductItem(matchedInitSvc) ? 'PRODUCT' : 'SERVICE')
+    : 'SERVICE';
 
-  const svcSelect = el(
-    'select',
-    { className: 'form-select' },
-    [
-      el('option', { value: '', text: '— Custom item / type manually —' }),
-      ...services.map((s) => el('option', { value: String(s.id), text: `${s.name}${s.category ? ` · ${s.category}` : ''}` })),
-    ]
-  );
-  if (item?.serviceId) svcSelect.value = String(item.serviceId);
+  const svcKindBtn = el('button', {
+    type: 'button',
+    className: `segmented-btn ${activeKind === 'SERVICE' ? 'is-active' : ''}`,
+    text: '1. Add Service / Treatment',
+  });
+  const prodKindBtn = el('button', {
+    type: 'button',
+    className: `segmented-btn ${activeKind === 'PRODUCT' ? 'is-active' : ''}`,
+    text: '2. Add Product',
+  });
 
+  const svcSelect = el('select', { className: 'form-select' });
+  const customNameLabel = el('label', { className: 'form-label', text: 'Service / Treatment Name *' });
   const customNameIn = el('input', {
     type: 'text',
     className: 'form-input',
-    placeholder: 'Service / treatment / product name',
+    placeholder: 'Service or treatment name',
     value: item?.serviceNameSnapshot || '',
   });
+
+  function populateCatalogOptions(keepId = '') {
+    clearNode(svcSelect);
+    const filtered = services.filter((s) => (activeKind === 'PRODUCT' ? isProductItem(s) : !isProductItem(s)));
+    svcSelect.appendChild(
+      el('option', {
+        value: '',
+        text: activeKind === 'PRODUCT'
+          ? '— Custom product / type manually —'
+          : '— Custom service / type manually —',
+      })
+    );
+    for (const s of filtered) {
+      svcSelect.appendChild(
+        el('option', { value: String(s.id), text: `${s.name}${s.category ? ` · ${s.category}` : ''}` })
+      );
+    }
+    if (keepId && filtered.some((s) => String(s.id) === String(keepId))) {
+      svcSelect.value = String(keepId);
+    } else {
+      svcSelect.value = '';
+    }
+  }
+  populateCatalogOptions(item?.serviceId || '');
+
+  const kindHint = el('div', { className: 'field-hint', text: '' });
+  function syncKindUI({ resetSelection = false } = {}) {
+    svcKindBtn.classList.toggle('is-active', activeKind === 'SERVICE');
+    prodKindBtn.classList.toggle('is-active', activeKind === 'PRODUCT');
+    if (activeKind === 'PRODUCT') {
+      customNameLabel.textContent = 'Product Name *';
+      customNameIn.placeholder = 'e.g. 3M Nomad Mats, Car Perfume';
+      kindHint.textContent = 'Product — vehicle segment will NOT be printed on the invoice.';
+    } else {
+      customNameLabel.textContent = 'Service / Treatment Name *';
+      customNameIn.placeholder = 'Service or treatment name';
+      kindHint.textContent = `Rate auto-picks for ${formatSegmentLabel(segment)} segment when selected from catalog.`;
+    }
+    if (resetSelection) {
+      populateCatalogOptions('');
+      customNameIn.value = '';
+      activeMode = 'FIXED';
+      rateIn.value = '0.00';
+      qtyIn.value = '1';
+      errorEl.textContent = '';
+    }
+    updatePreview();
+  }
   const qtyLabel = el('label', { className: 'form-label', text: activeMode === 'PER_SQFT' ? 'Area (Sq. Ft.) *' : 'Qty *' });
   const qtyIn = el('input', {
     type: 'number',
@@ -186,7 +242,7 @@ export async function openJobItemModal({ job, vehicle, item = null, onSaved }) {
       } else {
         qtyIn.value = '1';
       }
-      if (chosen.pricingType === 'PER_SEGMENT' && rate === 0) {
+      if (activeKind !== 'PRODUCT' && chosen.pricingType === 'PER_SEGMENT' && rate === 0) {
         errorEl.textContent = `No rate saved for ${formatSegmentLabel(segment)}. Please enter a rate manually.`;
       } else {
         errorEl.textContent = '';
@@ -198,9 +254,20 @@ export async function openJobItemModal({ job, vehicle, item = null, onSaved }) {
     updatePreview();
   });
 
+  svcKindBtn.addEventListener('click', () => {
+    if (activeKind === 'SERVICE') return;
+    activeKind = 'SERVICE';
+    syncKindUI({ resetSelection: !isEdit });
+  });
+  prodKindBtn.addEventListener('click', () => {
+    if (activeKind === 'PRODUCT') return;
+    activeKind = 'PRODUCT';
+    syncKindUI({ resetSelection: !isEdit });
+  });
+
   [qtyIn, rateIn, discTypeSel, discValIn].forEach((n) => n.addEventListener('input', updatePreview));
   discTypeSel.addEventListener('change', updatePreview);
-  updatePreview();
+  syncKindUI({ resetSelection: false });
 
   const saveBtn = el('button', { type: 'button', className: 'btn btn-primary', text: isEdit ? 'Save Item' : 'Add to Job' });
   saveBtn.addEventListener('click', async () => {
@@ -242,6 +309,7 @@ export async function openJobItemModal({ job, vehicle, item = null, onSaved }) {
       jobId: job.id,
       serviceId: svcSelect.value ? Number(svcSelect.value) : null,
       serviceNameSnapshot: name,
+      itemKind: activeKind,
       pricingTypeSnapshot: activeMode,
       qty: isSqft ? 1 : Math.round(rawQty * 100) / 100,
       sqft: isSqft ? Math.round(rawQty * 100) / 100 : 0,
@@ -262,7 +330,7 @@ export async function openJobItemModal({ job, vehicle, item = null, onSaved }) {
           toast('Line item updated.', 'success');
         } else {
           await db.add('jobItems', payload, role);
-          toast('Item added to job.', 'success');
+          toast(`${activeKind === 'PRODUCT' ? 'Product' : 'Service / treatment'} added to job.`, 'success');
         }
         closeModal(true);
         if (onSaved) await onSaved();
@@ -275,8 +343,12 @@ export async function openJobItemModal({ job, vehicle, item = null, onSaved }) {
   openModal({
     title: isEdit ? 'Edit Job Item' : 'Add Service / Treatment / Product',
     body: el('div', { className: 'form-grid' }, [
+      el('div', { className: 'form-field is-full' }, [
+        el('div', { className: 'segmented', style: 'width: 100%; display: grid; grid-template-columns: 1fr 1fr;' }, [svcKindBtn, prodKindBtn]),
+        kindHint,
+      ]),
       el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Select from Catalog' }), svcSelect]),
-      el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Item Name *' }), customNameIn]),
+      el('div', { className: 'form-field is-full' }, [customNameLabel, customNameIn]),
       el('div', { className: 'form-field' }, [qtyLabel, qtyIn]),
       el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Rate (₹)' }), rateIn]),
       el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Discount Type' }), discTypeSel]),
@@ -636,8 +708,13 @@ export async function renderNewJobForm(container, query = {}) {
 
   container.appendChild(
     el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header' }, [
+      el('div', { className: 'section-header', style: 'flex-direction: column; align-items: flex-start; gap: 4px;' }, [
         el('h2', { className: 'section-title', text: 'Create New Job Card' }),
+        el('p', { className: 'muted-meta', style: 'margin: 0;' }, [
+          document.createTextNode('For treatments or treatments + products. For product-only sales, use the '),
+          el('a', { href: '#/products', text: 'Products tab' }),
+          document.createTextNode('.'),
+        ]),
       ]),
       el('div', { className: 'form-grid' }, [
         el('div', { className: 'form-field' }, [
@@ -964,7 +1041,12 @@ export async function renderJobDetail(container, jobId, query = {}) {
                 el('tr', {}, [
                   el('td', { className: 'tabular-nums', text: String(idx + 1) }),
                   el('td', {}, [
-                    el('div', { style: 'font-weight: 600;', text: it.serviceNameSnapshot }),
+                    el('div', { style: 'display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600;' }, [
+                      el('span', { text: it.serviceNameSnapshot }),
+                      isProductItem(it)
+                        ? el('span', { className: 'status-tag status-inactive', style: 'font-size: 10.5px; padding: 1px 7px;', text: 'Product' })
+                        : null,
+                    ]),
                     it.notes ? el('div', { className: 'muted-meta', text: it.notes }) : null,
                   ]),
                   el('td', {

@@ -35,9 +35,35 @@ export function formatSegmentLabel(seg) {
   return SEGMENT_LABELS[norm] || norm;
 }
 
+export function isProductItem(item) {
+  if (!item) return false;
+  if (String(item.itemKind || '').trim().toUpperCase() === 'PRODUCT') return true;
+  if (String(item.category || '').trim().toLowerCase() === 'product') return true;
+  return false;
+}
+
+export function isProductsOnlyInvoice(inv) {
+  const list = inv?.itemsSnapshot;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  return list.every((it) => isProductItem(it));
+}
+
+export function getInvoiceSectionHeading(inv) {
+  const list = inv?.itemsSnapshot;
+  if (!Array.isArray(list) || list.length === 0) return 'SERVICE / TREATMENT';
+  const hasProducts = list.some((it) => isProductItem(it));
+  const hasServices = list.some((it) => !isProductItem(it));
+  if (hasProducts && !hasServices) return 'PRODUCTS';
+  if (hasProducts && hasServices) return 'SERVICE / TREATMENT & PRODUCTS';
+  return 'SERVICE / TREATMENT';
+}
+
 export function formatInvoiceItemName(item, vehicleSegment = '') {
   const baseName = String(item?.serviceNameSnapshot || '').trim();
   if (!baseName) return '';
+  if (isProductItem(item)) {
+    return baseName;
+  }
   if (/\s*[-–—]\s*(small|medium|large|x[\s-]?large|xl)\s*$/i.test(baseName)) {
     return baseName;
   }
@@ -558,14 +584,16 @@ export function buildInvoiceWhatsAppMessage(inv, settings = {}, formatters = {})
   if (inv.customerSnapshot?.gstNo) {
     lines.push(`Customer GSTIN: ${inv.customerSnapshot.gstNo}`);
   }
-  if (inv.vehicleSnapshot) {
+  const productsOnly = isProductsOnlyInvoice(inv);
+  if (!productsOnly && inv.vehicleSnapshot) {
     const vehName = `${inv.vehicleSnapshot.make || ''} ${inv.vehicleSnapshot.model || ''}`.trim();
     const vehLine = [vehName, inv.vehicleSnapshot.regNo].filter(Boolean).join(' · ');
     if (vehLine) lines.push(`Vehicle: ${vehLine}`);
   }
 
   lines.push('');
-  lines.push('*Services / Treatments / Products:*');
+  const waHeading = getInvoiceSectionHeading(inv);
+  lines.push(`*${waHeading === 'PRODUCTS' ? 'Products' : waHeading === 'SERVICE / TREATMENT & PRODUCTS' ? 'Services / Treatments & Products' : 'Services / Treatments'}:*`);
   const items = inv.itemsSnapshot || [];
   items.forEach((it, idx) => {
     const qtyLabel =

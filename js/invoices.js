@@ -11,7 +11,10 @@ import {
   computeGstBreakup,
   formatInvoiceItemName,
   getFinancialYearCode,
+  getInvoiceSectionHeading,
   getPaymentStatus,
+  isProductItem,
+  isProductsOnlyInvoice,
   normalizeRegNo,
   normalizeSegment,
   parseRupeesToPaise,
@@ -35,14 +38,14 @@ import { STUDIO_LOGO_DATA_URL } from './logoData.js';
 
 let invFilter = { status: 'ACTIVE', search: '' };
 
-function paymentBadgeClass(status) {
+export function paymentBadgeClass(status) {
   if (status === 'PAID') return 'status-active';
   if (status === 'PARTIAL') return 'status-warn';
   if (status === 'VOID') return 'status-inactive';
   return 'status-danger';
 }
 
-function createSvgIcon(pathData) {
+export function createSvgIcon(pathData) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('fill', 'currentColor');
@@ -54,7 +57,7 @@ function createSvgIcon(pathData) {
   return svg;
 }
 
-const WHATSAPP_PATH =
+export const WHATSAPP_PATH =
   'M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.07c-.24.68-1.42 1.3-1.96 1.38-.5.08-1.13.11-1.83-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.37-.14-.2-1.18-1.57-1.18-2.99 0-1.42.74-2.12 1.01-2.41.26-.29.58-.36.77-.36.19 0 .38 0 .55.01.18.01.41-.07.65.5.24.58.82 2 .89 2.14.07.15.12.32.02.51-.1.2-.14.32-.29.49-.14.17-.3.38-.43.51-.14.14-.29.3-.13.59.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.19-.29.38-.24.65-.14.26.1 1.68.79 1.97.94.29.14.48.22.55.34.07.12.07.69-.17 1.37z';
 const PRINT_PATH =
   'M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z';
@@ -85,7 +88,7 @@ async function copyTextToClipboard(text) {
   return ok;
 }
 
-const PDF_PATH =
+export const PDF_PATH =
   'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z';
 const DOWNLOAD_PATH =
   'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z';
@@ -569,7 +572,9 @@ export async function renderInvoicesList(container) {
                       ? `${inv.vehicleSnapshot.make || ''} ${inv.vehicleSnapshot.model || ''}${
                           inv.vehicleSnapshot.regNo ? ` · ${inv.vehicleSnapshot.regNo}` : ''
                         }`.trim()
-                      : '',
+                      : isProductsOnlyInvoice(inv)
+                        ? 'Products only'
+                        : '',
                   }),
                 ]),
                 el('td', { className: 'hide-mobile', text: formatDateIST(inv.invoiceDate) }),
@@ -666,12 +671,24 @@ export async function renderInvoicesList(container) {
 
 function renderSimpleInvoiceForm(
   container,
-  { isEdit, existingInv = null, sourceJob = null, initialItems = [], query = {}, customers = [], vehicles = [], services = [], settings = {} }
+  {
+    isEdit,
+    productsOnly = false,
+    existingInv = null,
+    sourceJob = null,
+    initialItems = [],
+    query = {},
+    customers = [],
+    vehicles = [],
+    services = [],
+    settings = {},
+  }
 ) {
   const activeCustomers = customers
     .filter((c) => !c.isDeleted && c.isActive !== false)
     .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   const activeServices = services.filter((s) => !s.isDeleted && s.isActive !== false);
+  const svcMap = new Map(services.map((s) => [s.id, s]));
 
   let selectedCustomerId = isEdit
     ? existingInv?.customerId || 0
@@ -699,16 +716,36 @@ function renderSimpleInvoiceForm(
       ? toPlainDocNumber(sourceJob.jobNo)
       : '';
 
-  const items = (initialItems || []).map((it) => ({
-    ...it,
-    pricingTypeSnapshot: it.pricingTypeSnapshot || 'FIXED',
-    qty: it.qty || 1,
-    sqft: it.sqft || 0,
-    rate: it.rate || 0,
-    discountType: it.discountType || 'NONE',
-    discountValue: it.discountValue || 0,
-    hsnSac: it.hsnSac || settings?.defaultHsnSac || '998729',
-  }));
+  const items = (initialItems || []).map((it) => {
+    const matchedSvc = it.serviceId ? svcMap.get(it.serviceId) : null;
+    const itemKind = isProductItem(it) || isProductItem(matchedSvc) ? 'PRODUCT' : 'SERVICE';
+    return {
+      ...it,
+      itemKind,
+      pricingTypeSnapshot: it.pricingTypeSnapshot || 'FIXED',
+      qty: it.qty || 1,
+      sqft: it.sqft || 0,
+      rate: it.rate || 0,
+      discountType: it.discountType || 'NONE',
+      discountValue: it.discountValue || 0,
+      hsnSac: it.hsnSac || settings?.defaultHsnSac || '998729',
+    };
+  });
+
+  const isProductsOnlyFlow = Boolean(productsOnly && !sourceJob);
+  let vehicleCardEl = null;
+  let card3TitleEl = null;
+  let addItemBtnEl = null;
+  let itemColHeaderText = 'Item';
+
+  function hasOnlyProductItems() {
+    if (items.length === 0) return isProductsOnlyFlow;
+    return items.every((it) => isProductItem(it));
+  }
+
+  function isVehicleHidden() {
+    return Boolean(!sourceJob && (isProductsOnlyFlow ? hasOnlyProductItems() : items.length > 0 && items.every((it) => isProductItem(it)) && !vehMakeIn.value.trim() && !vehModelIn.value.trim() && !vehRegIn.value.trim()));
+  }
 
   const contextParts = [];
   if (jobNoText) contextParts.push(`Job ${jobNoText}`);
@@ -1000,23 +1037,66 @@ function renderSimpleInvoiceForm(
   function openTreatmentModal(editIndex = null) {
     const isEditingItem = editIndex !== null && editIndex >= 0 && editIndex < items.length;
     const existingItem = isEditingItem ? items[editIndex] : null;
-    let mode = existingItem?.pricingTypeSnapshot || 'FIXED';
+    let activeKind = isEditingItem
+      ? isProductItem(existingItem)
+        ? 'PRODUCT'
+        : 'SERVICE'
+      : isProductsOnlyFlow
+        ? 'PRODUCT'
+        : 'SERVICE';
+    let mode = existingItem?.pricingTypeSnapshot || (activeKind === 'PRODUCT' ? 'FIXED' : 'FIXED');
     let serviceId = existingItem?.serviceId ?? null;
     const hsnSac = existingItem?.hsnSac || settings?.defaultHsnSac || '998729';
     const currentSeg = getActiveSegment();
 
-    const svcPicker = el('select', { className: 'form-select' }, [
-      el('option', { value: '', text: '— Pick from treatment list (optional) —' }),
-      ...activeServices.map((s) => el('option', { value: String(s.id), text: `${s.name} — ${s.category || 'Other'}` })),
-    ]);
-    if (serviceId && activeServices.some((s) => s.id === serviceId)) {
-      svcPicker.value = String(serviceId);
+    const svcKindBtn = el('button', {
+      type: 'button',
+      className: `segmented-btn ${activeKind === 'SERVICE' ? 'is-active' : ''}`,
+      text: '1. Add Service / Treatment',
+    });
+    const prodKindBtn = el('button', {
+      type: 'button',
+      className: `segmented-btn ${activeKind === 'PRODUCT' ? 'is-active' : ''}`,
+      text: '2. Add Product',
+    });
+
+    const svcPicker = el('select', { className: 'form-select' });
+    const nameLabel = el('label', { className: 'form-label', text: 'Treatment / Service Name *' });
+    const discLabel = el('label', { className: 'form-label', text: 'Discount' });
+    const kindHint = el('div', { className: 'field-hint' });
+
+    function populateCatalogPicker() {
+      const filtered = activeServices.filter((s) =>
+        activeKind === 'PRODUCT' ? isProductItem(s) : !isProductItem(s)
+      );
+      clearNode(svcPicker);
+      svcPicker.appendChild(
+        el('option', {
+          value: '',
+          text: activeKind === 'PRODUCT'
+            ? '— Pick from product list (optional) —'
+            : '— Pick from service / treatment list (optional) —',
+        })
+      );
+      for (const s of filtered) {
+        svcPicker.appendChild(
+          el('option', {
+            value: String(s.id),
+            text: activeKind === 'PRODUCT' ? s.name : `${s.name} — ${s.category || 'Other'}`,
+          })
+        );
+      }
+      if (serviceId && filtered.some((s) => s.id === serviceId)) {
+        svcPicker.value = String(serviceId);
+      } else {
+        svcPicker.value = '';
+      }
     }
 
     const nameIn = el('input', {
       type: 'text',
       className: 'form-input',
-      placeholder: 'Treatment or service name',
+      placeholder: activeKind === 'PRODUCT' ? 'e.g. 3M Nomad Mats, Car Perfume' : 'Treatment or service name',
       value: existingItem?.serviceNameSnapshot || '',
     });
     const qtyLabel = el('label', { className: 'form-label', text: 'Qty *' });
@@ -1065,6 +1145,31 @@ function renderSimpleInvoiceForm(
       style: 'display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline); font-size: 13px;',
     });
 
+    const saveItemBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-primary',
+      text: isEditingItem ? 'Save Item' : 'Add Item',
+    });
+
+    function syncKindUI() {
+      svcKindBtn.classList.toggle('is-active', activeKind === 'SERVICE');
+      prodKindBtn.classList.toggle('is-active', activeKind === 'PRODUCT');
+      if (activeKind === 'PRODUCT') {
+        nameLabel.textContent = 'Product Name *';
+        nameIn.placeholder = 'e.g. 3M Nomad Mats, Car Perfume';
+        discLabel.textContent = 'Product Discount';
+        kindHint.textContent = 'Products print on the invoice without any vehicle segment.';
+        saveItemBtn.textContent = isEditingItem ? 'Save Product' : 'Add Product';
+      } else {
+        nameLabel.textContent = 'Treatment / Service Name *';
+        nameIn.placeholder = 'Treatment or service name';
+        discLabel.textContent = 'Treatment Discount';
+        kindHint.textContent = 'Vehicle segment will be printed with treatments when vehicle details are present.';
+        saveItemBtn.textContent = isEditingItem ? 'Save Service / Treatment' : 'Add Service / Treatment';
+      }
+      populateCatalogPicker();
+    }
+
     function syncModalFields() {
       const isSqft = mode === 'PER_SQFT';
       qtyLabel.textContent = isSqft ? 'Area (Sq. Ft.) *' : 'Qty *';
@@ -1109,6 +1214,26 @@ function renderSimpleInvoiceForm(
       preview.appendChild(el('span', { className: 'mono', style: 'font-weight: 700;', text: `Total: ${formatRupees(amount)}` }));
     }
 
+    svcKindBtn.addEventListener('click', () => {
+      if (activeKind === 'SERVICE') return;
+      activeKind = 'SERVICE';
+      serviceId = null;
+      mode = 'FIXED';
+      syncKindUI();
+      syncModalFields();
+      updatePreview();
+    });
+
+    prodKindBtn.addEventListener('click', () => {
+      if (activeKind === 'PRODUCT') return;
+      activeKind = 'PRODUCT';
+      serviceId = null;
+      mode = 'FIXED';
+      syncKindUI();
+      syncModalFields();
+      updatePreview();
+    });
+
     svcPicker.addEventListener('change', () => {
       const svc = activeServices.find((s) => String(s.id) === svcPicker.value);
       if (!svc) {
@@ -1116,10 +1241,12 @@ function renderSimpleInvoiceForm(
         return;
       }
       serviceId = svc.id;
+      activeKind = isProductItem(svc) ? 'PRODUCT' : 'SERVICE';
       mode = svc.pricingType || 'FIXED';
       nameIn.value = svc.name;
       rateIn.value = paiseToInputString(resolveServiceRate(svc, currentSeg));
       if (!qtyIn.value || Number(qtyIn.value) <= 0) qtyIn.value = '1';
+      syncKindUI();
       syncModalFields();
       updatePreview();
     });
@@ -1131,100 +1258,101 @@ function renderSimpleInvoiceForm(
       updatePreview();
     });
 
+    syncKindUI();
     syncModalFields();
     updatePreview();
 
     const body = el('div', { className: 'form-grid' }, [
+      el('div', { className: 'form-field is-full' }, [
+        el('div', { className: 'segmented', style: 'width: 100%; display: grid; grid-template-columns: 1fr 1fr;' }, [svcKindBtn, prodKindBtn]),
+        kindHint,
+      ]),
       el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Pick from list (optional)' }), svcPicker]),
-      el('div', { className: 'form-field is-full' }, [el('label', { className: 'form-label', text: 'Treatment / Service Name *' }), nameIn]),
+      el('div', { className: 'form-field is-full' }, [nameLabel, nameIn]),
       el('div', { className: 'form-field' }, [qtyLabel, qtyIn]),
       el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Rate (₹) *' }), rateIn]),
-      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Treatment Discount' }), discTypeSel]),
+      el('div', { className: 'form-field' }, [discLabel, discTypeSel]),
       discValWrap,
       el('div', { className: 'form-field is-full' }, [preview]),
     ]);
 
-    const saveItemBtn = el('button', {
-      type: 'button',
-      className: 'btn btn-primary',
-      text: isEditingItem ? 'Save Treatment' : 'Add Treatment',
-      onClick: () => {
-        const name = nameIn.value.trim();
-        const ratePaise = parseRupeesToPaise(rateIn.value);
-        const val = Number(qtyIn.value || 1);
-        if (!name) {
-          toast('Enter a treatment or service name.', 'error');
-          return;
-        }
-        if (ratePaise === null) {
-          toast('Enter a valid rate.', 'error');
-          return;
-        }
-        if (!Number.isFinite(val) || val <= 0) {
-          toast(mode === 'PER_SQFT' ? 'Enter an area (sq. ft.) greater than 0.' : 'Enter a quantity greater than 0.', 'error');
-          return;
-        }
-        const isSqft = mode === 'PER_SQFT';
-        const qty = isSqft ? 1 : Math.max(1, Math.round(val));
-        const sqft = isSqft ? Math.round(val * 100) / 100 : 0;
+    saveItemBtn.addEventListener('click', () => {
+      const name = nameIn.value.trim();
+      const ratePaise = parseRupeesToPaise(rateIn.value);
+      const val = Number(qtyIn.value || 1);
+      if (!name) {
+        toast(activeKind === 'PRODUCT' ? 'Enter a product name.' : 'Enter a treatment or service name.', 'error');
+        return;
+      }
+      if (ratePaise === null) {
+        toast('Enter a valid rate.', 'error');
+        return;
+      }
+      if (!Number.isFinite(val) || val <= 0) {
+        toast(mode === 'PER_SQFT' ? 'Enter an area (sq. ft.) greater than 0.' : 'Enter a quantity greater than 0.', 'error');
+        return;
+      }
+      const isSqft = mode === 'PER_SQFT';
+      const qty = isSqft ? 1 : Math.max(1, Math.round(val));
+      const sqft = isSqft ? Math.round(val * 100) / 100 : 0;
 
-        const dType = discTypeSel.value;
-        let dVal = 0;
-        if (dType === 'PERCENT') {
-          const pct = Number(discValIn.value || 0);
-          if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-            toast('Discount % must be between 0 and 100.', 'error');
-            return;
-          }
-          dVal = pct;
-        } else if (dType === 'FLAT') {
-          const flatPaise = parseRupeesToPaise(discValIn.value || '0');
-          if (flatPaise === null) {
-            toast('Enter a valid discount amount.', 'error');
-            return;
-          }
-          dVal = flatPaise;
-        }
-
-        const { grossAmount, discountAmount, amount } = calculateLineItemTotals({
-          pricingType: mode,
-          ratePaise,
-          qty,
-          sqft,
-          discountType: dType,
-          discountValue: dVal,
-        });
-        if (dType === 'FLAT' && dVal > grossAmount) {
-          toast('Flat discount cannot exceed treatment amount.', 'error');
+      const dType = discTypeSel.value;
+      let dVal = 0;
+      if (dType === 'PERCENT') {
+        const pct = Number(discValIn.value || 0);
+        if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+          toast('Discount % must be between 0 and 100.', 'error');
           return;
         }
-
-        const nextItem = {
-          serviceId,
-          serviceNameSnapshot: name,
-          hsnSac,
-          pricingTypeSnapshot: mode,
-          qty,
-          sqft,
-          rate: ratePaise,
-          grossAmount,
-          discountType: dType,
-          discountValue: dVal,
-          discountAmount,
-          amount,
-        };
-        if (isEditingItem) {
-          items[editIndex] = nextItem;
-        } else {
-          items.push(nextItem);
+        dVal = pct;
+      } else if (dType === 'FLAT') {
+        const flatPaise = parseRupeesToPaise(discValIn.value || '0');
+        if (flatPaise === null) {
+          toast('Enter a valid discount amount.', 'error');
+          return;
         }
-        closeModal(true);
-        renderTreatmentsAndTotals();
-      },
+        dVal = flatPaise;
+      }
+
+      const { grossAmount, discountAmount, amount } = calculateLineItemTotals({
+        pricingType: mode,
+        ratePaise,
+        qty,
+        sqft,
+        discountType: dType,
+        discountValue: dVal,
+      });
+      if (dType === 'FLAT' && dVal > grossAmount) {
+        toast('Flat discount cannot exceed item amount.', 'error');
+        return;
+      }
+
+      const nextItem = {
+        serviceId,
+        serviceNameSnapshot: name,
+        itemKind: activeKind,
+        hsnSac,
+        pricingTypeSnapshot: mode,
+        qty,
+        sqft,
+        rate: ratePaise,
+        grossAmount,
+        discountType: dType,
+        discountValue: dVal,
+        discountAmount,
+        amount,
+      };
+      if (isEditingItem) {
+        items[editIndex] = nextItem;
+      } else {
+        items.push(nextItem);
+      }
+      closeModal(true);
+      renderTreatmentsAndTotals();
     });
 
     openModal({
-      title: isEditingItem ? 'Edit Treatment' : 'Add Treatment',
+      title: isEditingItem ? 'Edit Service / Treatment / Product' : 'Add Service / Treatment / Product',
       body,
       footer: [
         el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: () => closeModal(true) }),
@@ -1236,14 +1364,28 @@ function renderSimpleInvoiceForm(
   function renderTreatmentsAndTotals() {
     clearNode(itemsArea);
     clearNode(totalsArea);
-    const activeSeg = vehMakeIn.value.trim() || vehModelIn.value.trim() || vehRegIn.value.trim() ? getActiveSegment() : '';
+    const onlyProductsNow = hasOnlyProductItems();
+    if (vehicleCardEl) {
+      vehicleCardEl.hidden = isVehicleHidden();
+    }
+    if (card3TitleEl) {
+      card3TitleEl.textContent = onlyProductsNow ? 'Products' : 'Services / Treatments / Products';
+    }
+    if (addItemBtnEl) {
+      addItemBtnEl.textContent = onlyProductsNow && isProductsOnlyFlow ? '+ Add Product' : '+ Add Service / Product';
+    }
+    itemColHeaderText = onlyProductsNow ? 'Product' : 'Item';
+
+    const activeSeg = !onlyProductsNow && (vehMakeIn.value.trim() || vehModelIn.value.trim() || vehRegIn.value.trim()) ? getActiveSegment() : '';
 
     if (items.length === 0) {
       itemsArea.appendChild(
         el('p', {
           className: 'muted-meta',
           style: 'margin: 4px 0 0;',
-          text: 'No treatments yet. Click "+ Add Treatment" to add one.',
+          text: isProductsOnlyFlow
+            ? 'No products added yet. Click "+ Add Product" to add one.'
+            : 'No items yet. Click "+ Add Service / Product" to add one.',
         })
       );
     } else {
@@ -1252,7 +1394,7 @@ function renderSimpleInvoiceForm(
           el('table', { className: 'data-table' }, [
             el('thead', {}, [
               el('tr', {}, [
-                el('th', { text: 'Treatment' }),
+                el('th', { text: itemColHeaderText }),
                 el('th', { className: 'text-right', text: 'Qty / SqFt' }),
                 el('th', { className: 'text-right', text: 'Rate' }),
                 el('th', { className: 'text-right', text: 'Discount' }),
@@ -1265,7 +1407,12 @@ function renderSimpleInvoiceForm(
               {},
               items.map((it, idx) =>
                 el('tr', {}, [
-                  el('td', { style: 'font-weight: 500;', text: formatInvoiceItemName(it, activeSeg) }),
+                  el('td', { style: 'font-weight: 500;' }, [
+                    document.createTextNode(formatInvoiceItemName(it, activeSeg)),
+                    isProductItem(it) && !onlyProductsNow
+                      ? el('span', { className: 'status-tag status-inactive', style: 'margin-left: 6px; font-size: 11px;', text: 'Product' })
+                      : null,
+                  ]),
                   el('td', { className: 'text-right tabular-nums', text: formatQtyLabel(it) }),
                   el('td', { className: 'text-right tabular-nums', text: formatRupees(it.rate) }),
                   el('td', { className: 'text-right tabular-nums muted-meta', text: formatLineDisc(it) }),
@@ -1368,15 +1515,16 @@ function renderSimpleInvoiceForm(
       custNameIn.focus();
       return;
     }
-    const vehMake = vehMakeIn.value.trim();
-    const vehModel = vehModelIn.value.trim();
-    const vehReg = normalizeRegNo(vehRegIn.value);
+    const saveOnlyProducts = !sourceJob && items.every((it) => isProductItem(it));
+    const vehMake = saveOnlyProducts ? '' : vehMakeIn.value.trim();
+    const vehModel = saveOnlyProducts ? '' : vehModelIn.value.trim();
+    const vehReg = saveOnlyProducts ? '' : normalizeRegNo(vehRegIn.value);
     const vehSeg = getActiveSegment();
-    const odometerSnapshot = vehOdometerIn.value.trim();
-    const hasVehicleDetails = Boolean(vehMake || vehModel || vehReg);
+    const odometerSnapshot = saveOnlyProducts ? '' : vehOdometerIn.value.trim();
+    const hasVehicleDetails = !saveOnlyProducts && Boolean(vehMake || vehModel || vehReg);
 
     if (items.length === 0) {
-      toast('Add at least one treatment.', 'error');
+      toast(isProductsOnlyFlow ? 'Add at least one product.' : 'Add at least one service, treatment, or product.', 'error');
       return;
     }
     const { grossSubtotal, lineDiscountTotal, totals, discountType, discountValue, taxMode, taxRate } = getTotals();
@@ -1422,7 +1570,7 @@ function renderSimpleInvoiceForm(
             'invoices',
             {
               ...existingInv,
-              vehicleId: selectedVehicleId || existingInv.vehicleId || null,
+              vehicleId: saveOnlyProducts ? null : selectedVehicleId || existingInv.vehicleId || null,
               odometerSnapshot,
               customerSnapshot: updatedCustomerSnapshot,
               vehicleSnapshot: updatedVehicleSnapshot,
@@ -1496,8 +1644,8 @@ function renderSimpleInvoiceForm(
               }));
             }
 
-            let vId = selectedVehicleId || null;
-            if (!vId && hasVehicleDetails && vehMake && vehModel) {
+            let vId = saveOnlyProducts ? null : selectedVehicleId || null;
+            if (!saveOnlyProducts && !vId && hasVehicleDetails && vehMake && vehModel) {
               const vehPayload = {
                 customerId: cId,
                 regNo: vehReg,
@@ -1590,13 +1738,23 @@ function renderSimpleInvoiceForm(
 
   renderTreatmentsAndTotals();
 
+  const backHash = isEdit ? `#/invoices/${existingInv.id}` : isProductsOnlyFlow ? '#/products' : '#/invoices';
+  const backLabel = isEdit ? '← Back to Invoice' : isProductsOnlyFlow ? '← Back to Products' : '← Back to Invoices';
+  saveInvBtn.textContent = isEdit
+    ? isProductsOnlyFlow
+      ? 'Save Product Bill Changes'
+      : 'Save Invoice Changes'
+    : isProductsOnlyFlow
+      ? 'Create Product Bill'
+      : 'Create Invoice';
+
   container.appendChild(
     el('button', {
       type: 'button',
       className: 'detail-back',
-      text: isEdit ? '← Back to Invoice' : '← Back to Invoices',
+      text: backLabel,
       onClick: () => {
-        window.location.hash = isEdit ? `#/invoices/${existingInv.id}` : '#/invoices';
+        window.location.hash = backHash;
       },
     })
   );
@@ -1608,13 +1766,18 @@ function renderSimpleInvoiceForm(
         el('h2', {
           className: 'section-title',
           text: isEdit
-            ? `Edit Invoice · ${toPlainDocNumber(existingInv.invoiceNo)}`
+            ? `${isProductsOnlyFlow ? 'Edit Product Bill' : 'Edit Invoice'} · ${toPlainDocNumber(existingInv.invoiceNo)}`
             : sourceJob
               ? `Create Invoice · Job ${toPlainDocNumber(sourceJob.jobNo)}`
-              : 'Create Invoice',
+              : isProductsOnlyFlow
+                ? 'Create Product Bill'
+                : 'Create Invoice',
         }),
         contextParts.length
           ? el('p', { className: 'muted-meta', style: 'margin: 0;', text: contextParts.join(' · ') })
+          : null,
+        isProductsOnlyFlow
+          ? el('p', { className: 'muted-meta', style: 'margin: 0;', text: 'Product-only bill — no vehicle details or vehicle segment will be printed.' })
           : null,
       ]),
       el('h3', { style: 'font-size: 14px; font-weight: 700; margin: 4px 0 12px;', text: 'Customer Details' }),
@@ -1629,41 +1792,39 @@ function renderSimpleInvoiceForm(
     ])
   );
 
-  // Card 2: Vehicle Details
-  container.appendChild(
-    el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header' }, [
-        el('h3', { className: 'section-title', text: 'Vehicle Details' }),
+  // Card 2: Vehicle Details (hidden for product-only invoices)
+  vehicleCardEl = el('div', { className: 'surface-card', hidden: isVehicleHidden() }, [
+    el('div', { className: 'section-header' }, [
+      el('h3', { className: 'section-title', text: 'Vehicle Details' }),
+    ]),
+    el('div', { className: 'form-grid' }, [
+      vehPickerWrap,
+      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Make' }), vehMakeIn]),
+      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Model' }), vehModelIn]),
+      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Registration No.' }), vehRegIn]),
+      el('div', { className: 'form-field' }, [
+        el('label', { className: 'form-label', text: 'Segment' }),
+        vehSegmentSel,
+        vehSegHint,
+        saveToListRow,
       ]),
-      el('div', { className: 'form-grid' }, [
-        vehPickerWrap,
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Make' }), vehMakeIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Model' }), vehModelIn]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Registration No.' }), vehRegIn]),
-        el('div', { className: 'form-field' }, [
-          el('label', { className: 'form-label', text: 'Segment' }),
-          vehSegmentSel,
-          vehSegHint,
-          saveToListRow,
-        ]),
-        el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Odometer' }), vehOdometerIn]),
-        ...autoLists,
-      ]),
-    ])
-  );
+      el('div', { className: 'form-field' }, [el('label', { className: 'form-label', text: 'Odometer' }), vehOdometerIn]),
+      ...autoLists,
+    ]),
+  ]);
+  container.appendChild(vehicleCardEl);
 
-  // Card 3: Treatments
+  // Card 3: Services / Treatments / Products
+  card3TitleEl = el('h3', { className: 'section-title', text: hasOnlyProductItems() ? 'Products' : 'Services / Treatments / Products' });
+  addItemBtnEl = el('button', {
+    type: 'button',
+    className: 'btn btn-secondary btn-sm',
+    text: hasOnlyProductItems() && isProductsOnlyFlow ? '+ Add Product' : '+ Add Service / Product',
+    onClick: () => openTreatmentModal(null),
+  });
   container.appendChild(
     el('div', { className: 'surface-card' }, [
-      el('div', { className: 'section-header' }, [
-        el('h3', { className: 'section-title', text: 'Treatments' }),
-        el('button', {
-          type: 'button',
-          className: 'btn btn-secondary btn-sm',
-          text: '+ Add Treatment',
-          onClick: () => openTreatmentModal(null),
-        }),
-      ]),
+      el('div', { className: 'section-header' }, [card3TitleEl, addItemBtnEl]),
       itemsArea,
     ])
   );
@@ -1700,16 +1861,17 @@ function renderSimpleInvoiceForm(
           className: 'btn btn-secondary',
           text: 'Cancel',
           onClick: () => {
-            window.location.hash = isEdit ? `#/invoices/${existingInv.id}` : '#/invoices';
+            window.location.hash = backHash;
           },
         }),
         saveInvBtn,
       ]),
     ])
   );
+  renderTreatmentsAndTotals();
 }
 
-export async function renderInvoiceEditor(container, { invoiceId = null, query = {} } = {}) {
+export async function renderInvoiceEditor(container, { invoiceId = null, query = {}, productsOnly = false } = {}) {
   clearNode(container);
   const isEdit = Boolean(invoiceId);
 
@@ -1728,16 +1890,36 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
     return;
   }
 
+  const svcMap = new Map(services.map((s) => [s.id, s]));
   let initialItems = [];
   if (isEdit) {
-    initialItems = (existingInv.itemsSnapshot || []).map((it) => ({ ...it }));
+    initialItems = (existingInv.itemsSnapshot || []).map((it) => {
+      const matched = it.serviceId ? svcMap.get(it.serviceId) : null;
+      return {
+        ...it,
+        itemKind: isProductItem(it) || isProductItem(matched) ? 'PRODUCT' : 'SERVICE',
+      };
+    });
   } else if (sourceJob) {
     const jobItems = await db.queryByIndex('jobItems', 'jobId', sourceJob.id);
-    initialItems = jobItems.map((it) => ({ ...it }));
+    initialItems = jobItems.map((it) => {
+      const matched = it.serviceId ? svcMap.get(it.serviceId) : null;
+      return {
+        ...it,
+        itemKind: isProductItem(it) || isProductItem(matched) ? 'PRODUCT' : 'SERVICE',
+      };
+    });
   }
+
+  const isProductsMode = Boolean(
+    productsOnly ||
+      (!isEdit && query.mode === 'products') ||
+      (isEdit && existingInv && initialItems.length > 0 && initialItems.every((it) => isProductItem(it)))
+  );
 
   renderSimpleInvoiceForm(container, {
     isEdit,
+    productsOnly: isProductsMode,
     existingInv,
     sourceJob,
     initialItems,
@@ -1751,10 +1933,11 @@ export async function renderInvoiceEditor(container, { invoiceId = null, query =
 
 export async function renderInvoiceDetail(container, invoiceId, query = {}) {
   clearNode(container);
-  const [invRaw, payments, settings] = await Promise.all([
+  const [invRaw, payments, settings, services] = await Promise.all([
     db.get('invoices', invoiceId),
     db.queryByIndex('payments', 'invoiceId', invoiceId),
     db.get('settings', 1),
+    db.getAll('services'),
   ]);
 
   if (!invRaw) {
@@ -1792,6 +1975,24 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       };
     }
   }
+
+  // Enrich items with itemKind from catalog so legacy product invoices render cleanly
+  const svcMap = new Map((services || []).map((s) => [s.id, s]));
+  if (Array.isArray(inv.itemsSnapshot) && inv.itemsSnapshot.length > 0) {
+    inv = {
+      ...inv,
+      itemsSnapshot: inv.itemsSnapshot.map((it) => {
+        const matched = it.serviceId ? svcMap.get(it.serviceId) : null;
+        if (isProductItem(it) || isProductItem(matched)) {
+          return { ...it, itemKind: 'PRODUCT' };
+        }
+        return it;
+      }),
+    };
+  }
+  const productsOnly = isProductsOnlyInvoice(inv);
+  const plainJobNo = toPlainDocNumber(inv.jobNoSnapshot);
+  const detailBackToProducts = query?.from === 'products';
 
   function formatPayModeLabel(mode) {
     const m = String(mode || '').toUpperCase();
@@ -2548,9 +2749,9 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
         type: 'button',
         className: 'detail-back',
         style: 'margin-bottom: 0;',
-        text: '← Back to Invoices',
+        text: detailBackToProducts ? '← Back to Products' : '← Back to Invoices',
         onClick: () => {
-          window.location.hash = '#/invoices';
+          window.location.hash = detailBackToProducts ? '#/products' : '#/invoices';
         },
       }),
       el('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px;' }, [
@@ -2714,11 +2915,13 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
       el('div', { className: 'inv-studio-line' }, [el('strong', { text: 'GSTN :' }), document.createTextNode(settings?.gstNo ? ` ${settings.gstNo}` : '')]),
       el('div', { className: 'inv-doc-title', text: 'TAX INVOICE' }),
       el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Tax Invoice No : ' }), document.createTextNode(toPlainDocNumber(inv.invoiceNo))]),
-      el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Job No : ' }), document.createTextNode(toPlainDocNumber(inv.jobNoSnapshot) || '-')]),
+      !productsOnly || plainJobNo
+        ? el('div', { className: 'inv-doc-meta' }, [el('strong', { text: 'Job No : ' }), document.createTextNode(plainJobNo || '-')])
+        : null,
     ]),
 
-    // 2. Two-column Customer & Vehicle metadata (matching exact bold/normal weights)
-    el('div', { className: 'inv-meta-grid' }, [
+    // 2. Customer & Vehicle metadata (Vehicle Details hidden on product-only invoices)
+    el('div', { className: 'inv-meta-grid', style: productsOnly ? 'grid-template-columns: 1fr;' : '' }, [
       el('div', {}, [
         el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Date:' }), document.createTextNode(inv.invoiceDate ? `${formatDateIST(inv.invoiceDate)}.` : '')]),
         el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Name:' }), el('strong', { text: inv.customerSnapshot?.name || '' })]),
@@ -2727,16 +2930,18 @@ export async function renderInvoiceDetail(container, invoiceId, query = {}) {
         el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Address:' }), document.createTextNode(inv.customerSnapshot?.address || ',,')]),
         el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'GST:' }), document.createTextNode(inv.customerSnapshot?.gstNo || '')]),
       ]),
-      el('div', { className: 'inv-meta-grid is-right', style: 'display: block; margin: 0;' }, [
-        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Make:' }), document.createTextNode(inv.vehicleSnapshot?.make || '')]),
-        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Model:' }), document.createTextNode(inv.vehicleSnapshot?.model || '')]),
-        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Reg-no:' }), document.createTextNode(inv.vehicleSnapshot?.regNo || '')]),
-        el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Odometer:' }), document.createTextNode(inv.odometerSnapshot ? ` ${inv.odometerSnapshot}` : ' -')]),
-      ]),
+      !productsOnly
+        ? el('div', { className: 'inv-meta-grid is-right', style: 'display: block; margin: 0;' }, [
+            el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Make:' }), document.createTextNode(inv.vehicleSnapshot?.make || '')]),
+            el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Model:' }), document.createTextNode(inv.vehicleSnapshot?.model || '')]),
+            el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Reg-no:' }), document.createTextNode(inv.vehicleSnapshot?.regNo || '')]),
+            el('div', { className: 'inv-meta-row' }, [el('strong', { text: 'Odometer:' }), document.createTextNode(inv.odometerSnapshot ? ` ${inv.odometerSnapshot}` : ' -')]),
+          ])
+        : null,
     ]),
 
-    // 3. SERVICE / TREATMENT Table (exact PDF column widths)
-    el('div', { className: 'inv-section-heading', text: 'SERVICE / TREATMENT' }),
+    // 3. SERVICE / TREATMENT / PRODUCTS Table (exact PDF column widths)
+    el('div', { className: 'inv-section-heading', text: getInvoiceSectionHeading(inv) }),
     el('div', { className: 'inv-table-wrap' }, [
       el('table', { className: 'inv-table is-service' }, [
         el('colgroup', {}, [

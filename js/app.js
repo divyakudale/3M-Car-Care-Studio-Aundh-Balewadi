@@ -8,6 +8,7 @@ import { onFirebaseAuthChanged, getCurrentFirebaseUser } from './firebaseClient.
 import { renderDashboard } from './dashboard.js';
 import { renderCustomersList, renderCustomerDetail } from './customers.js';
 import { renderServices } from './services.js';
+import { renderProducts } from './products.js';
 import { renderJobsList, renderNewJobForm, renderJobDetail } from './jobs.js';
 import { renderInvoicesList, renderInvoiceEditor, renderInvoiceDetail } from './invoices.js';
 import { renderReports } from './reports.js';
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', hash: '#/dashboard', adminOnly: false },
   { id: 'customers', label: 'Customers', hash: '#/customers', adminOnly: false },
   { id: 'services', label: 'Services', hash: '#/services', adminOnly: false },
+  { id: 'products', label: 'Products', hash: '#/products', adminOnly: false },
   { id: 'jobs', label: 'Jobs', hash: '#/jobs', adminOnly: false },
   { id: 'invoices', label: 'Invoices', hash: '#/invoices', adminOnly: false },
   { id: 'reports', label: 'Reports', hash: '#/reports', adminOnly: false },
@@ -33,6 +35,7 @@ function navIconSvg(id) {
     dashboard: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
     customers: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z',
     services: 'M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z',
+    products: 'M18 6h-2c0-2.21-1.79-4-4-4S8 3.79 8 6H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-6-2c1.1 0 2 .9 2 2h-4c0-1.1.9-2 2-2zm6 16H6V8h2v2c0 .55.45 1 1 1s1-.45 1-1V8h4v2c0 .55.45 1 1 1s1-.45 1-1V8h2v12z',
     jobs: 'M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z',
     invoices: 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z',
     reports: 'M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z',
@@ -173,6 +176,14 @@ function renderShell() {
       } else if (section === 'services') {
         topTitle.textContent = 'Services & Products';
         await renderServices(pageContent);
+      } else if (section === 'products') {
+        if (param === 'new') {
+          topTitle.textContent = 'Create Product Bill';
+          await renderInvoiceEditor(pageContent, { query: { ...query, mode: 'products' }, productsOnly: true });
+        } else {
+          topTitle.textContent = 'Products';
+          await renderProducts(pageContent);
+        }
       } else if (section === 'jobs') {
         if (param === 'new') {
           topTitle.textContent = 'New Job Card';
@@ -222,7 +233,7 @@ function renderShell() {
     const activeTag = document.activeElement?.tagName;
     if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
     const { section, param } = parseRoute();
-    if (['dashboard', 'customers', 'services', 'jobs', 'invoices', 'reports'].includes(section) && !param) {
+    if (['dashboard', 'customers', 'services', 'products', 'jobs', 'invoices', 'reports'].includes(section) && !param) {
       handleRoute();
     }
   });
