@@ -1748,3 +1748,126 @@ export async function importLegacyLocalData() {
   await refreshFromCloud();
   return importedCounts;
 }
+
+// Primary-owner-only reset: clears testing operational data while keeping services, team, and studio settings intact.
+export async function resetTestingData({
+  firstInvoiceNo = DEFAULT_INVOICE_START,
+  firstJobNo = DEFAULT_JOB_START,
+} = {}) {
+  const uid = requireUid();
+  if (!isBootstrappedOwnerEmail(currentEmail)) {
+    throw new Error('Only the primary studio owner can clear testing data.');
+  }
+  const startInv = Math.max(1, toInt(firstInvoiceNo, DEFAULT_INVOICE_START));
+  const startJob = Math.max(1, toInt(firstJobNo, DEFAULT_JOB_START));
+
+  const storesToClear = [
+    'payments',
+    'invoices',
+    'jobItems',
+    'jobs',
+    'vehicles',
+    'customers',
+    'auditLog',
+  ];
+
+  const deletedCounts = {};
+  for (const storeName of storesToClear) {
+    let totalDeleted = 0;
+    while (true) {
+      const q = query(
+        studioCol(storeName),
+        where('studioId', '==', STUDIO_ID),
+        limit(400)
+      );
+      let snap;
+      try {
+        snap = await getDocs(q);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, `studios/${STUDIO_ID}/${storeName}`);
+      }
+      if (!snap || snap.empty) break;
+      const batch = writeBatch(firestoreDb);
+      snap.forEach((docSnap) => {
+        batch.delete(docSnap.ref);
+      });
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `studios/${STUDIO_ID}/${storeName}`);
+      }
+      totalDeleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    deletedCounts[storeName] = totalDeleted;
+  }
+
+  // Keep services counter safe; reset cleared stores back to 1.
+  let maxServiceId = 0;
+  for (const svc of cache.services.values()) {
+    if (Number(svc.id) > maxServiceId) maxServiceId = Number(svc.id);
+  }
+  const metaRef = studioDoc('meta', 'counters');
+  try {
+    await fsRunTransaction(firestoreDb, async (t) => {
+      const snap = await t.get(metaRef);
+      const curNext = snap.exists() ? snap.data().nextIds || {} : {};
+      const nextIds = {
+        services: Math.max(toInt(curNext.services, 1), maxServiceId + 1),
+      };
+      if (!snap.exists()) {
+        t.set(metaRef, {
+          studioId: STUDIO_ID,
+          ownerId: uid,
+          nextIds,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        t.update(metaRef, {
+          nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `studios/${STUDIO_ID}/meta/counters`);
+  }
+
+  // Reset document numbering counters to start cleanly while keeping all other studio settings untouched.
+  const fyCode = getFinancialYearCode(new Date().toISOString());
+  const nextCounters = {
+    [fyCode]: {
+      invoice: startInv - 1,
+      job: startJob - 1,
+    },
+  };
+  try {
+    await updateDoc(studioDoc('settings', 'main'), {
+      counters: nextCounters,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `studios/${STUDIO_ID}/settings/main`);
+  }
+
+  await refreshFromCloud();
+  await logAudit({
+    entity: 'settings',
+    entityId: 1,
+    action: 'RESET_TEST_DATA',
+    newValue: {
+      ...deletedCounts,
+      firstInvoiceNo: startInv,
+      firstJobNo: startJob,
+    },
+    by: 'OWNER',
+  });
+
+  return {
+    deleted: deletedCounts,
+    firstInvoiceNo: startInv,
+    firstJobNo: startJob,
+  };
+}
+

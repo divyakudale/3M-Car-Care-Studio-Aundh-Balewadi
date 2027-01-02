@@ -616,7 +616,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'altPhone', 'email', 'address', 'gstNo', 'notes', 'isWalkIn', 'isActive', 'isDeleted', 'deletedAt', 'updatedAt'])
         && isStudioMember(studioId);
-      allow delete: if false;
+      allow delete: if isValidId(docId) && studioId == 'main' && isBootstrappedOwner();
     }
 
     match /studios/{studioId}/vehicles/{docId} {
@@ -637,7 +637,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'regNo', 'make', 'model', 'segment', 'color', 'notes', 'isActive', 'updatedAt'])
         && isStudioMember(studioId);
-      allow delete: if false;
+      allow delete: if isValidId(docId) && studioId == 'main' && isBootstrappedOwner();
     }
 
     match /studios/{studioId}/services/{docId} {
@@ -681,7 +681,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'jobDate', 'expectedDelivery', 'odometer', 'remarks', 'cancelReason', 'completedAt', 'deletedAt', 'invoiceId', 'isDeleted', 'updatedAt'])
         && isStudioMember(studioId);
-      allow delete: if false;
+      allow delete: if isValidId(docId) && studioId == 'main' && isBootstrappedOwner();
     }
 
     match /studios/{studioId}/jobItems/{docId} {
@@ -726,7 +726,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['jobNoSnapshot', 'odometerSnapshot', 'customerId', 'vehicleId', 'invoiceDate', 'customerSnapshot', 'vehicleSnapshot', 'itemsSnapshot', 'grossSubtotal', 'lineDiscountTotal', 'subtotal', 'discountType', 'discountValue', 'discountAmount', 'taxableValue', 'taxMode', 'taxRate', 'taxAmount', 'roundOff', 'grandTotal', 'paidAmount', 'balance', 'paymentStatus', 'voidReason', 'voidedAt', 'isDeleted', 'updatedAt'])
         && isStudioMember(studioId);
-      allow delete: if false;
+      allow delete: if isValidId(docId) && studioId == 'main' && isBootstrappedOwner();
     }
 
     match /studios/{studioId}/payments/{docId} {
@@ -782,7 +782,8 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && isStudioMember(studioId);
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(docId) && studioId == 'main' && isBootstrappedOwner();
     }
 
     match /studios/{studioId}/meta/{docId} {

@@ -18,7 +18,7 @@ import {
   removeCustomCarModel,
   getAllCarCompanies,
 } from './carModels.js';
-import { el, clearNode, toast, confirmDialog, withSubmitLock } from './ui.js';
+import { el, clearNode, toast, confirmDialog, openModal, closeModal, withSubmitLock } from './ui.js';
 
 export async function renderSettings(container) {
   clearNode(container);
@@ -113,6 +113,123 @@ export async function renderSettings(container) {
 
   const cloudRole = db.getCloudTeamRole();
   const canManage = db.canManageTeam();
+  const isPrimaryOwner = db.isBootstrappedOwnerEmail(fbUser?.email);
+
+  function openClearDataModal() {
+    const startInvIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '1',
+      value: String(DEFAULT_INVOICE_START),
+    });
+    const startJobIn = el('input', {
+      type: 'number',
+      className: 'form-input mono',
+      min: '1',
+      value: String(DEFAULT_JOB_START),
+    });
+    const confirmTextIn = el('input', {
+      type: 'text',
+      className: 'form-input mono',
+      placeholder: 'Type CLEAR to confirm',
+      autocomplete: 'off',
+    });
+    const errorEl = el('p', { className: 'field-error', style: 'margin: 6px 0 0; min-height: 18px;', text: '' });
+
+    const runBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-danger',
+      text: 'Clear Testing Data',
+      disabled: true,
+    });
+    const cancelBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-secondary',
+      text: 'Cancel',
+      onClick: () => closeModal(true),
+    });
+
+    confirmTextIn.addEventListener('input', () => {
+      runBtn.disabled = confirmTextIn.value.trim().toUpperCase() !== 'CLEAR';
+    });
+
+    runBtn.addEventListener('click', async () => {
+      errorEl.textContent = '';
+      if (confirmTextIn.value.trim().toUpperCase() !== 'CLEAR') {
+        errorEl.textContent = 'Please type CLEAR to confirm.';
+        return;
+      }
+      const firstInvoiceNo = Math.trunc(Number(startInvIn.value));
+      const firstJobNo = Math.trunc(Number(startJobIn.value));
+      if (!Number.isInteger(firstInvoiceNo) || firstInvoiceNo < 1) {
+        errorEl.textContent = 'First Invoice Number must be at least 1.';
+        return;
+      }
+      if (!Number.isInteger(firstJobNo) || firstJobNo < 1) {
+        errorEl.textContent = 'First Job Number must be at least 1.';
+        return;
+      }
+      runBtn.disabled = true;
+      cancelBtn.disabled = true;
+      runBtn.textContent = 'Clearing...';
+      try {
+        const res = await db.resetTestingData({ firstInvoiceNo, firstJobNo });
+        const d = res.deleted || {};
+        closeModal(true);
+        toast(
+          `Cleared ${d.customers || 0} customer(s), ${d.vehicles || 0} vehicle(s), ${d.jobs || 0} job(s), ${d.invoices || 0} invoice(s), ${d.payments || 0} payment(s). Services and team data kept safe.`,
+          'success',
+          6000
+        );
+        renderSettings(container);
+      } catch (err) {
+        errorEl.textContent = err?.message || 'Could not clear testing data.';
+        runBtn.disabled = false;
+        cancelBtn.disabled = false;
+        runBtn.textContent = 'Clear Testing Data';
+      }
+    });
+
+    openModal({
+      title: 'Clear Testing Data & Start Fresh',
+      body: el('div', { style: 'display: flex; flex-direction: column; gap: 12px;' }, [
+        el('div', {
+          style: 'padding: 10px 12px; border-radius: var(--radius-md); background: #fef2f2; border: 1px solid #fecaca; font-size: 13px; color: #991b1b; line-height: 1.5;',
+          text: 'Will be permanently deleted: Customers, Vehicles, Jobs, Job Items, Invoices, Payments, and Activity Log across all devices.',
+        }),
+        el('div', {
+          style: 'padding: 10px 12px; border-radius: var(--radius-md); background: #f0fdf4; border: 1px solid #bbf7d0; font-size: 13px; color: #166534; line-height: 1.5;',
+          text: 'Will be kept safe: Services & Price List, Team Members & Roles, Studio Details, GST, UPI & PINs.',
+        }),
+        el('div', { className: 'form-grid' }, [
+          el('div', { className: 'form-field' }, [
+            el('label', { className: 'form-label', text: 'First Invoice Number' }),
+            startInvIn,
+          ]),
+          el('div', { className: 'form-field' }, [
+            el('label', { className: 'form-label', text: 'First Job Number' }),
+            startJobIn,
+          ]),
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Type CLEAR to confirm *' }),
+          confirmTextIn,
+          errorEl,
+        ]),
+      ]),
+      footer: [cancelBtn, runBtn],
+    });
+  }
+
+  const clearDataBtn = isPrimaryOwner
+    ? el('button', {
+        type: 'button',
+        className: 'btn btn-ghost btn-sm',
+        style: 'color: var(--status-danger);',
+        text: 'Clear Testing Data',
+        onClick: openClearDataModal,
+      })
+    : null;
 
   container.appendChild(
     el('div', { className: 'surface-card' }, [
@@ -130,6 +247,7 @@ export async function renderSettings(container) {
         el('div', { style: 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center;' }, [
           syncRefreshBtn,
           canManage ? importLocalBtn : null,
+          clearDataBtn,
           signOutBtn,
         ]),
       ]),
